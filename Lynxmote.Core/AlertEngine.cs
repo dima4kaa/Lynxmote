@@ -3,7 +3,8 @@ namespace Lynxmote.Core;
 public enum Severity { Info, Warning, Critical }
 
 /// <param name="Id">Resource id the event is about, if any.</param>
-public sealed record AlertEvent(DateTime Time, Severity Severity, string ResourceName, string Message, string? Id = null);
+public sealed record AlertEvent(DateTime Time, Severity Severity, string ResourceName, string Message, string? Id = null,
+    string? SourceName = null);
 
 /// <summary>Danger levels; set globally in settings or per server in its properties.</summary>
 public sealed record Thresholds(double CpuPct = 90, double TempC = 80, double DiskPct = 90);
@@ -74,12 +75,19 @@ public sealed class AlertEngine(Func<string, Thresholds> thresholdsFor)
             // We poll faster than Proxmox refreshes; an identical snapshot is the same data update, not a new one.
             if (r == p) continue;
             var t = thresholdsFor(r.Id);
-            if (_hold.Observe(r.Id + "|cpu", r.Cpu * 100 >= t.CpuPct, now))
+            // A new API reply is not a second SSH measurement and vice versa.
+            var freshSsh = r.SshReadAt is null || r.SshReadAt != p?.SshReadAt;
+            var freshApi = r.Uptime != p?.Uptime || r.Running != p?.Running;
+            if ((r.CpuFromSsh ? freshSsh : freshApi || r.Cpu != p?.Cpu)
+                && _hold.Observe(r.Id + "|cpu", r.Running && r.Cpu * 100 >= t.CpuPct, now))
                 events.Add(new(now, Severity.Warning, r.Name, L.F("Нагрузка CPU {0:0}% (порог {1:0}%)", r.Cpu * 100, t.CpuPct), r.Id));
-            if (_hold.Observe(r.Id + "|temp", r.TempC >= t.TempC, now))
+            if (freshSsh && _hold.Observe(r.Id + "|temp", r.Running && r.TempC >= t.TempC, now))
                 events.Add(new(now, Severity.Critical, r.Name, L.F("Перегрев {0:0} °C (порог {1:0} °C)", r.TempC, t.TempC), r.Id));
             var disk = r.DiskTotal == 0 ? 0 : 100.0 * r.DiskUsed / r.DiskTotal;
-            if (_hold.Observe(r.Id + "|disk", disk >= t.DiskPct, now))
+            var freshDisk = r.DiskReadAt is not null ? r.DiskReadAt != p?.DiskReadAt
+                : freshApi || r.DiskTotal != p?.DiskTotal || r.DiskUsed != p?.DiskUsed;
+            if (freshDisk
+                && _hold.Observe(r.Id + "|disk", r.Running && disk >= t.DiskPct, now))
                 events.Add(new(now, Severity.Warning, r.Name, L.F("Диск заполнен на {0:0}%", disk), r.Id));
         }
 

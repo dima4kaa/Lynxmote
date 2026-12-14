@@ -4,6 +4,7 @@ using Avalonia.Data.Converters;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Media;
+using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using Lynxmote.Core;
 
@@ -13,7 +14,7 @@ namespace Lynxmote.App;
 public partial class TerminalBlock(string command) : ObservableObject
 {
     public static readonly FuncValueConverter<bool, IBrush> FooterBrush =
-        new(failed => new SolidColorBrush(Color.Parse(failed ? "#F87171" : "#6B7280")));
+        new(failed => new SolidColorBrush(Color.Parse(failed ? "#F87171" : "#A3B0C9")));
 
     public string Command { get; } = command;
     [ObservableProperty] private string _output = "";
@@ -28,10 +29,15 @@ public partial class TerminalWindow : Window
     readonly ObservableCollection<TerminalBlock> _blocks = [];
     readonly List<string> _history = [];
     ITerminal? _terminal;
+    InteractiveShell? _shell;
+    DemoShell? _demo;
+    TerminalView? _screen;
+    readonly CancellationTokenSource _closed = new();
     CancellationTokenSource? _running;
     int _historyPos;
     string? _host, _seenHostKey;
-    bool _direct; // SSH into the VM itself, not through the node
+    bool _interactive, _directGuest;
+    static string ShellHelp => L.T("Ctrl+C прервать   ·   Ctrl+Shift+C / V копировать и вставить   ·   Shift+PgUp / PgDn прокрутка");
 
     public TerminalWindow()
     {
@@ -47,11 +53,22 @@ public partial class TerminalWindow : Window
         Blocks.ItemsSource = _blocks;
         string[] common = ["uptime", "df -h", "free -h", "ip -br a", "systemctl --failed", "journalctl -n 30 --no-pager"];
         Chips.ItemsSource = row.IsNode ? ["pveversion", "qm list", "pct list", .. common] : common;
-        Opened += async (_, _) => await StartAsync();
+        this.OnFirstOpen(async () =>
+        {
+            var cfg = vm.ConfigOf(row);
+            var source = vm.SourceOf(row);
+            var direct = source is ProxmoxSource pve && row.IsGuest && row.Running &&
+                await pve.DirectGuestAsync(row.LocalId, row.Node, default);
+            if (source is ProxmoxSource server && server.IsWindows(row.LocalId))
+                Chips.ItemsSource = new[] { "hostname", "whoami", "ipconfig", "systeminfo", "tasklist" };
+            if (!_closed.IsCancellationRequested)
+                await StartAsync(source is DemoSource || row.IsNode || direct || row.NeedsLogin
+                    || (row.LocalId.StartsWith("qemu/") && cfg?.SshUser is null));
+        });
         Closed += (_, _) =>
         {
-            _running?.Cancel();
-            _terminal?.Dispose();
+            _closed.Cancel();
+            Disconnect();
         };
     }
 
@@ -61,30 +78,62 @@ public partial class TerminalWindow : Window
 
     static string LabelOf(ResourceRow r) => r.IsNode ? r.Node : r.Name.Split(' ').Last();
 
+    static DemoTerminal Demo(ResourceRow row) => new(LabelOf(row), command => command switch
+    {
+        "uptime" => $"{row.StatusText}   {row.UptimeText}   CPU {row.CpuText}",
+        "free" => $"RAM   {row.MemText}   {row.MemPctText}",
+        "df" => $"/     {row.DiskText}   {row.DiskPctText}",
+        _ => null,
+    });
+
     /// <summary>A terminal without asking anything: demo, or SSH with a saved login and an already confirmed host key.</summary>
     public static async Task<(ITerminal? Terminal, string? Problem)> ConnectSavedAsync(ResourceRow row, MainViewModel vm)
     {
-        if (vm.SourceOf(row) is DemoSource) return (new DemoTerminal(LabelOf(row)), null);
+        if (vm.SourceOf(row) is DemoSource) return (Demo(row), null);
         if (vm.SourceOf(row) is not ProxmoxSource source || vm.ConfigOf(row) is not { } cfg) return (null, L.T("Сервер не подключён"));
+        if (!row.Running) return (null, L.T("Сервер выключен"));
         var (target, vmid) = TargetOf(row);
         string host;
         string? user, password;
-        if (cfg.GuestLogins.TryGetValue(row.LocalId, out var guest))
-            (host, user, password, target) = (guest.Host, guest.User, Secrets.Unprotect(guest.ProtectedPassword), TerminalTarget.Node);
+        if (row.IsGuest && await source.DirectGuestAsync(row.LocalId, row.Node, default))
+        {
+            if (!cfg.GuestLogins.TryGetValue(row.LocalId, out var guest))
+                return (null, L.T("Для доступа внутрь VM выберите «Вход по SSH…» и войдите в саму машину."));
+            (host, user, password) = (guest.Host, guest.User, Secrets.Unprotect(guest.ProtectedPassword));
+            target = source.IsWindows(row.LocalId) ? TerminalTarget.DirectWindows : TerminalTarget.Node;
+        }
         else
             (host, user, password) = (await source.NodeAddressAsync(row.Node, default), cfg.SshUser, Secrets.Unprotect(cfg.ProtectedSshPassword));
         if (user is null || (password is null && !SshLogin.HasKeys) || !cfg.SshHostKeys.TryGetValue(host, out var key))
             return (null, L.T("Нужен вход по SSH: откройте «Терминал» один раз, чтобы сохранить его"));
-        var r = await SshTerminal.ConnectAsync(host, user, password, key, LabelOf(row), target, vmid, default);
+        var r = await SshTerminal.ConnectAsync(host, user, password, key, LabelOf(row), target, vmid, default,
+            agentAllowed: () => !cfg.SkipGuestAgent);
         return (r.Terminal, r.Terminal is null ? r.Error ?? L.T("Ключ сервера изменился, откройте «Терминал»") : null);
     }
 
-    async Task StartAsync()
+    async Task StartAsync(bool interactive)
     {
+        _interactive = interactive;
+        ClearButton.IsVisible = InputBar.IsVisible = Scroll.IsVisible = !interactive;
         if (_vm!.SourceOf(_row!) is DemoSource)
         {
-            Connected(new DemoTerminal(LabelOf(_row!)), L.T("демо-режим"));
-            _ = GreetAsync(_terminal!);
+            var demo = Demo(_row!);
+            ModeButton.IsVisible = true;
+            ModeButton.Content = interactive ? L.T("По одной команде") : L.T("Интерактивное демо");
+            Chips.ItemsSource = interactive ? new[] { "top", "uptime", "df -h", "free -h", "pwd", "ls", "whoami" }
+                : new[] { "uptime", "df -h", "free -h", "pwd", "ls", "whoami" };
+            if (interactive)
+            {
+                _terminal = demo;
+                var view = CreateScreen();
+                _demo = new DemoShell(view, demo, _row!, () => SessionEnded(null));
+                ShowScreen(view, L.T("демо-режим"));
+            }
+            else
+            {
+                Connected(demo, L.T("демо-режим"));
+                _ = GreetAsync(demo);
+            }
             return;
         }
         if (_vm.SourceOf(_row!) is not ProxmoxSource source || _vm.ConfigOf(_row!) is not { } cfg)
@@ -92,75 +141,156 @@ public partial class TerminalWindow : Window
             StatusText.Text = L.T("сервер не подключён");
             return;
         }
-        StatusText.Text = L.T("поиск адреса ноды…");
-        _host = await source.NodeAddressAsync(_row!.Node, default);
-        LoginHint.Text = L.F(_row.IsNode ? "Команды выполняются на ноде {0} ({1})."
-            : _row.LocalId.StartsWith("lxc/") ? "Команды выполняются на ноде {0} ({1}) внутри контейнера через pct exec."
-            : "Команды выполняются на ноде {0} ({1}) внутри VM через qemu-guest-agent.", _row.Node, _host);
-        var guest = cfg.GuestLogins.GetValueOrDefault(_row.LocalId);
-        if (guest is not null) AskGuestLogin(guest);
-        var (user, password) = guest is null
-            ? (cfg.SshUser, Secrets.Unprotect(cfg.ProtectedSshPassword))
-            : (guest.User, Secrets.Unprotect(guest.ProtectedPassword));
-        if (user is not null && (password is not null || SshLogin.HasKeys))
+        var row = _row!;
+        if (row.IsGuest && !row.Running)
         {
-            UserBox.Text = user;
-            PasswordBox.Text = password ?? "";
-            await ConnectAsync(cfg);
+            StatusText.Text = L.T("Сервер выключен");
+            Chips.IsEnabled = ModeButton.IsVisible = false;
+            return;
         }
-        else
+        var saved = cfg.GuestLogins.GetValueOrDefault(row.LocalId);
+        var requiresDirect = row.IsGuest && source.DirectGuest(row.LocalId);
+        _directGuest = row.IsGuest && (interactive || requiresDirect);
+        ModeButton.IsVisible = true;
+        ModeButton.IsEnabled = false;
+        ModeButton.Content = !interactive ? L.T("Интерактивный SSH")
+            : row.IsGuest && !requiresDirect ? L.T("Команды через ноду") : L.T("По одной команде");
+        Chips.IsEnabled = false;
+        LoginPanel.IsVisible = HostKeyPanel.IsVisible = false;
+        TrustBox.IsChecked = false;
+        _seenHostKey = null;
+        LoginError.Text = PasswordBox.Text = "";
+        AddressBox.IsVisible = _directGuest;
+        StatusText.Text = L.T("поиск адреса…");
+        string? user, password;
+        try
         {
-            ShowLogin();
+            if (_directGuest)
+            {
+                var address = saved?.Host ?? row.Address ?? source.GuessAddress(row.LocalId)
+                    ?? await source.AddressAsync(row.LocalId, row.Node, _closed.Token);
+                _host = AddressBox.Text = address?.Split(',')[0].Trim() ?? "";
+                user = saved?.User;
+                password = Secrets.Unprotect(saved?.ProtectedPassword);
+                LoginHint.Text = L.F("Прямой вход в {0}. Проверьте адрес и укажите учётную запись самой VM. По умолчанию используется порт 22.", row.Name);
+            }
+            else
+            {
+                _host = await source.NodeAddressAsync(row.Node, _closed.Token);
+                user = cfg.SshUser;
+                password = Secrets.Unprotect(cfg.ProtectedSshPassword);
+                LoginHint.Text = L.F(row.IsNode ? "Команды выполняются на ноде {0} ({1})."
+                    : row.LocalId.StartsWith("lxc/") ? "Команды выполняются на ноде {0} ({1}) внутри контейнера через pct exec."
+                    : "Команды выполняются на ноде {0} ({1}) внутри VM через qemu-guest-agent.", row.Node, _host);
+            }
+            if (_closed.IsCancellationRequested) return;
+            UserBox.Text = user ?? "root";
+            if (user is not null && (password is not null || SshLogin.HasKeys))
+            {
+                PasswordBox.Text = password ?? "";
+                await ConnectAsync(cfg);
+            }
+            else ShowLogin();
         }
+        catch (Exception ex) { if (!_closed.IsCancellationRequested) SessionEnded(ex.Message); }
+        finally { ModeButton.IsEnabled = true; }
     }
 
-    /// <summary>No agent in the VM: log in to the VM itself instead of reaching into it from the node.</summary>
-    // shortcut: connects from this PC, port 22; tunnel through the node (ForwardedPortLocal) when VMs sit on a network this PC can't reach.
-    void AskGuestLogin(GuestLogin? saved)
+    void Disconnect()
     {
-        _direct = true;
-        _seenHostKey = null;
-        HostKeyPanel.IsVisible = false;
-        AddressBox.IsVisible = true;
-        AddressBox.Text = saved?.Host;
-        UserBox.Text = saved?.User ?? "root";
-        PasswordBox.Text = ""; // never offer the node's password to another machine
-        LoginError.Text = "";
-        LoginHint.Text = L.T("В этой VM нет qemu-guest-agent, поэтому терминал подключается по SSH прямо к ней. Введите её адрес и логин.");
+        _running?.Cancel();
+        _running = null;
+        StopButton.IsVisible = false;
+        var (shell, terminal) = (_shell, _terminal);
+        _shell = null;
+        _terminal = null;
+        _demo?.Dispose();
+        _demo = null;
+        _screen?.Dispose();
+        _screen = null;
+        ShellHost.Child = null;
+        ShellBar.IsVisible = ShellHost.IsVisible = ReconnectButton.IsVisible = false;
+        UserButton.IsVisible = Input.IsEnabled = Chips.IsEnabled = false;
+        StatusDot.Fill = new SolidColorBrush(Color.Parse("#F59E0B"));
+        _blocks.Clear();
+        _history.Clear();
+        _historyPos = 0;
+        PromptText.Text = Input.Text = "";
+        // Closing a stalled SSH channel can block. It never needs the UI thread.
+        _ = Task.Run(() => { shell?.Dispose(); terminal?.Dispose(); });
+    }
+
+    async void Mode_Click(object? sender, RoutedEventArgs e)
+    {
+        Disconnect();
+        await StartAsync(!_interactive);
+    }
+
+    async void Reconnect_Click(object? sender, RoutedEventArgs e)
+    {
+        Disconnect();
+        await StartAsync(_interactive);
     }
 
     async Task ConnectAsync(ServerConfig cfg)
     {
+        if (!LoginButton.IsEnabled || _closed.IsCancellationRequested) return;
+        LoginButton.IsEnabled = ModeButton.IsEnabled = false;
+        AddressBox.IsEnabled = UserBox.IsEnabled = PasswordBox.IsEnabled = false;
+        try { await LoginAsync(cfg); }
+        catch (Exception ex)
+        {
+            if (!_closed.IsCancellationRequested) SessionEnded(ex.Message);
+        }
+        finally
+        {
+            LoginButton.IsEnabled = ModeButton.IsEnabled = true;
+            AddressBox.IsEnabled = UserBox.IsEnabled = PasswordBox.IsEnabled = true;
+        }
+    }
+
+    async Task LoginAsync(ServerConfig cfg)
+    {
         var user = UserBox.Text?.Trim() ?? "";
         var password = PasswordBox.Text ?? "";
-        if (_direct && AddressBox.Text?.Trim() is var address && address != _host)
+        if (_directGuest && AddressBox.Text?.Trim() is var address && address != _host)
         {
             _host = address ?? "";
             _seenHostKey = null; // a fingerprint belongs to the address it came from
             HostKeyPanel.IsVisible = false;
         }
-        if (TrustBox.IsChecked == true && _seenHostKey is not null) cfg.SshHostKeys[_host!] = _seenHostKey;
+        var pinned = TrustBox.IsChecked == true && _seenHostKey is not null ? _seenHostKey : cfg.SshHostKeys.GetValueOrDefault(_host!);
 
-        LoginButton.IsEnabled = false;
         StatusText.Text = L.T("подключение…");
-        var (target, vmid) = _direct ? (TerminalTarget.Node, 0) : TargetOf(_row!);
-        var result = await SshTerminal.ConnectAsync(_host!, user, password, cfg.SshHostKeys.GetValueOrDefault(_host!),
-            LabelOf(_row!), target, vmid, default);
+        var directTarget = _vm!.SourceOf(_row!) is ProxmoxSource source && source.IsWindows(_row!.LocalId)
+            ? TerminalTarget.DirectWindows : TerminalTarget.Node;
+        var (target, vmid) = _directGuest ? (directTarget, 0) : TargetOf(_row!);
+        var result = await SshTerminal.ConnectAsync(_host!, user, password, pinned,
+            LabelOf(_row!), target, vmid, _closed.Token, agentAllowed: () => !cfg.SkipGuestAgent);
+        if (_closed.IsCancellationRequested)
+        {
+            result.Terminal?.Dispose();
+            return;
+        }
 
         if (result.Terminal is { } terminal)
         {
-            if (_direct) cfg.GuestLogins[_row!.LocalId] = new(_host!, user, Secrets.ProtectPassword(password));
-            else (cfg.SshUser, cfg.ProtectedSshPassword) = (user, Secrets.ProtectPassword(password));
-            _vm!.SaveSettings();
-            (_vm.SourceOf(_row!) as ProxmoxSource)?.Relogin(_row!.LocalId); // the table picks the login up at once
+            _terminal = terminal;
+            PasswordBox.Text = "";
+            SaveLogin(cfg, user, password, pinned!);
+            if (_interactive)
+            {
+                await OpenShellAsync(terminal, $"{user}@{_host}");
+                return;
+            }
 
             // A stopped guest or a VM without the agent fails every command the same way: find out once, up front.
             CommandResult? failed = null;
-            if (target != TerminalTarget.Node)
+            if (target is TerminalTarget.Vm or TerminalTarget.Container)
             {
                 try
                 {
-                    var probe = await terminal.RunAsync("true", default);
+                    var probe = await terminal.RunAsync("true", _closed.Token);
                     if (probe.ExitCode != 0) failed = probe;
                 }
                 catch (Exception)
@@ -168,15 +298,15 @@ public partial class TerminalWindow : Window
                     // The connection itself broke: the first real command reports it.
                 }
             }
-            LoginButton.IsEnabled = true;
+            if (_closed.IsCancellationRequested) return;
             if (target == TerminalTarget.Vm && failed is not null && Shell.NoAgent(failed.Output))
             {
-                terminal.Dispose();
-                AskGuestLogin(null);
-                ShowLogin();
+                Disconnect();
+                LoginButton.IsEnabled = true;
+                await StartAsync(true);
                 return;
             }
-            Connected(terminal, $"ssh {user}@{_host}");
+            Connected(terminal, $"{user}@{_host} · " + L.T("по одной команде"));
             if (failed is null) _ = GreetAsync(terminal);
             else
             {
@@ -191,7 +321,6 @@ public partial class TerminalWindow : Window
             }
             return;
         }
-        LoginButton.IsEnabled = true;
         ShowLogin();
         if (result.UnknownHostKey is { } key)
         {
@@ -209,11 +338,106 @@ public partial class TerminalWindow : Window
         }
     }
 
+    void SaveLogin(ServerConfig cfg, string user, string password, string key)
+    {
+        var row = _row!;
+        var login = cfg.GuestLogins.GetValueOrDefault(row.LocalId);
+        var unchanged = _directGuest
+            ? login?.Host == _host && login?.User == user && (Secrets.Unprotect(login?.ProtectedPassword) ?? "") == password
+            : cfg.SshUser == user && (Secrets.Unprotect(cfg.ProtectedSshPassword) ?? "") == password;
+        if (_directGuest && _interactive) ModeButton.Content = L.T("По одной команде");
+        // A new terminal using a working login must not reset the monitor's CPU sampling interval.
+        if (unchanged && cfg.SshHostKeys.GetValueOrDefault(_host!) == key && !row.NeedsLogin) return;
+        cfg.SshHostKeys[_host!] = key;
+        if (_directGuest) cfg.GuestLogins[row.LocalId] = new(_host!, user, Secrets.ProtectPassword(password));
+        else (cfg.SshUser, cfg.ProtectedSshPassword) = (user, Secrets.ProtectPassword(password));
+        _vm!.SaveSettings();
+        (_vm.SourceOf(row) as ProxmoxSource)?.Relogin(_directGuest ? row.LocalId : "node/" + row.Node);
+    }
+
     void ShowLogin()
     {
         LoginPanel.IsVisible = true;
         StatusText.Text = L.T("нужен вход");
-        (_direct && string.IsNullOrEmpty(AddressBox.Text) ? AddressBox : PasswordBox).Focus();
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (LoginPanel.IsVisible)
+                (_directGuest && string.IsNullOrEmpty(AddressBox.Text) ? AddressBox : PasswordBox).Focus();
+        });
+    }
+
+    TerminalView CreateScreen()
+    {
+        var view = _screen = new TerminalView();
+        LoginPanel.IsVisible = false;
+        ShellHost.Child = view;
+        ShellHost.IsVisible = ShellBar.IsVisible = true;
+        ShellHint.Text = ShellHelp;
+        ShellHost.UpdateLayout();
+        view.Resized += size =>
+        {
+            if (_terminal is null) return;
+            Dimensions.Text = $"{size.Columns} × {size.Rows}";
+            _shell?.Resize(size);
+        };
+        view.Error += message => ShellHint.Text = message;
+        view.Input += _ => { if (_terminal is not null) ShellHint.Text = ShellHelp; };
+        return view;
+    }
+
+    async Task OpenShellAsync(SshTerminal terminal, string label)
+    {
+        var view = CreateScreen();
+        var shell = await terminal.OpenShellAsync(view.GridSize, _closed.Token);
+        if (_terminal != terminal)
+        {
+            shell.Dispose();
+            return;
+        }
+        _shell = shell;
+        view.Input += shell.Send;
+        shell.Resize(view.GridSize);
+        ShowScreen(view, $"SSH · {label}");
+        _ = ReceiveAsync(shell, view);
+    }
+
+    void ShowScreen(TerminalView view, string status)
+    {
+        Dimensions.Text = $"{view.GridSize.Columns} × {view.GridSize.Rows}";
+        StatusText.Text = status;
+        StatusDot.Fill = new SolidColorBrush(Color.Parse("#4ADE80"));
+        UserButton.IsVisible = _shell is not null;
+        Chips.IsEnabled = true;
+        view.Focus();
+    }
+
+    async Task ReceiveAsync(InteractiveShell shell, TerminalView view)
+    {
+        string? error = null;
+        try
+        {
+            await shell.RunAsync(async data => await Dispatcher.UIThread.InvokeAsync(() => view.Feed(data)));
+        }
+        catch (Exception ex) { error = ex.Message; }
+        if (shell == _shell) SessionEnded(error);
+    }
+
+    void SessionEnded(string? error)
+    {
+        // Keep the screen selectable after logout. No more keystrokes are sent until a new connection is made.
+        if (_screen is { } view && _shell is { } shell) view.Input -= shell.Send;
+        _demo?.Dispose();
+        _demo = null;
+        _shell = null;
+        var terminal = _terminal;
+        _terminal = null;
+        if (terminal is not null) _ = Task.Run(terminal.Dispose);
+        StatusText.Text = L.T("сеанс завершён");
+        StatusDot.Fill = new SolidColorBrush(Color.Parse("#F59E0B"));
+        Chips.IsEnabled = false;
+        ShellBar.IsVisible = ReconnectButton.IsVisible = true;
+        Dimensions.Text = "";
+        ShellHint.Text = error ?? (terminal is DemoTerminal ? L.T("сеанс завершён") : L.T("Сервер закрыл сеанс."));
     }
 
     void Connected(ITerminal terminal, string status)
@@ -224,6 +448,7 @@ public partial class TerminalWindow : Window
         StatusText.Text = status;
         PromptText.Text = terminal.Prompt;
         UserButton.IsVisible = terminal is SshTerminal;
+        Chips.IsEnabled = true;
         Input.IsEnabled = true;
         Input.Focus();
     }
@@ -234,9 +459,9 @@ public partial class TerminalWindow : Window
         var at = _blocks.Count; // below what an earlier login in this window left
         try
         {
-            var r = await terminal.RunAsync(Shell.Greeting, default);
+            var r = await terminal.RunAsync(terminal is SshTerminal { IsWindows: true } ? "hostname" : Shell.Greeting, default);
             // cat answers 1 when one of the files is missing; anything else is pct or qm failing, not a greeting.
-            if (r.ExitCode is 0 or 1 && r.Output.Trim() is { Length: > 0 } text)
+            if (terminal == _terminal && r.ExitCode is 0 or 1 && r.Output.Trim() is { Length: > 0 } text)
                 _blocks.Insert(Math.Min(at, _blocks.Count), new TerminalBlock("") { Output = text, Footer = "" });
         }
         catch (Exception)
@@ -248,15 +473,13 @@ public partial class TerminalWindow : Window
     /// <summary>Back to the login form to connect as someone else; a login that works replaces the saved one.</summary>
     void ChangeUser_Click(object? sender, RoutedEventArgs e)
     {
-        _running?.Cancel();
-        _terminal?.Dispose();
-        _terminal = null;
-        Input.IsEnabled = UserButton.IsVisible = false;
-        PromptText.Text = PasswordBox.Text = LoginError.Text = "";
-        StatusDot.Fill = new SolidColorBrush(Color.Parse("#F59E0B"));
+        Disconnect();
+        HostKeyPanel.IsVisible = false;
+        TrustBox.IsChecked = false;
+        _seenHostKey = null;
+        PasswordBox.Text = LoginError.Text = "";
         ShowLogin();
-        UserBox.Focus();
-        UserBox.SelectAll();
+        Dispatcher.UIThread.Post(() => { UserBox.Focus(); UserBox.SelectAll(); });
     }
 
     async void Login_Click(object? sender, RoutedEventArgs e)
@@ -282,24 +505,25 @@ public partial class TerminalWindow : Window
         }
         if (_history.LastOrDefault() != command) _history.Add(command);
         _historyPos = _history.Count;
-        if (command == "top") command = "top -bn1"; // the one-shot form: there is no screen to redraw here
+        if (command == "top" && _terminal is not SshTerminal { IsWindows: true }) command = "top -bn1";
 
         var block = new TerminalBlock(command);
         _blocks.Add(block);
         Input.Text = "";
         if (Shell.FullScreen(command) is { } program)
         {
-            block.Output = L.F("{0} рисует на весь экран, а этот терминал выполняет команды по одной и показывает их вывод. Файл можно посмотреть командой cat, процессы — top -bn1.", program);
+            block.Output = _terminal is DemoTerminal ? L.T("В интерактивном демо доступна команда top.")
+                : L.F("Для запуска {0} переключитесь в режим «Интерактивный SSH». Нужен прямой доступ к машине.", program);
             (block.Footer, block.Failed) = (L.T("не запущено"), true);
             ScrollDown();
             return;
         }
         StopButton.IsVisible = true;
-        _running = new CancellationTokenSource();
+        using var running = _running = new CancellationTokenSource();
         ScrollDown();
         try
         {
-            var r = await _terminal.RunAsync(command, _running.Token);
+            var r = await _terminal.RunAsync(command, running.Token);
             block.Output = r.Output;
             block.Failed = r.ExitCode != 0;
             block.Footer = L.F(r.ExitCode == 0 ? "готово · {1:0.00} с" : "код {0} · {1:0.00} с", r.ExitCode, r.Duration.TotalSeconds);
@@ -314,12 +538,14 @@ public partial class TerminalWindow : Window
         }
         finally
         {
-            _running.Dispose();
-            _running = null;
-            StopButton.IsVisible = false;
-            PromptText.Text = _terminal?.Prompt; // null: the user went to log in as someone else meanwhile
-            Input.Focus();
-            ScrollDown();
+            if (running == _running)
+            {
+                _running = null;
+                StopButton.IsVisible = false;
+                PromptText.Text = _terminal?.Prompt;
+                Input.Focus();
+                ScrollDown();
+            }
         }
     }
 
@@ -363,7 +589,13 @@ public partial class TerminalWindow : Window
 
     async void Chip_Click(object? sender, RoutedEventArgs e)
     {
-        if ((sender as Button)?.Content is string command) await RunAsync(command);
+        if ((sender as Button)?.Content is not string command) return;
+        if (_screen is { } view && (_shell is not null || _demo is not null))
+        {
+            view.Send(command); // the user reviews it and presses Enter
+            view.Focus();
+        }
+        else await RunAsync(command);
     }
 
     void Clear_Click(object? sender, RoutedEventArgs e) => _blocks.Clear();

@@ -4,7 +4,7 @@ using System.Text.RegularExpressions;
 namespace Lynxmote.Core;
 
 /// <summary>One server in an exported list: where and as whom, never the secrets.</summary>
-public sealed record ServerEntry(string Name, string Url, string TokenId, string? SshUser = null);
+public sealed record ServerEntry(string Name, string Url, string TokenId, string? SshUser = null, bool SkipGuestAgent = false);
 
 /// <summary>Moves the server list between PCs. Secrets are encrypted per Windows user, so they are re-entered on import.</summary>
 public static class ServerList
@@ -15,7 +15,7 @@ public static class ServerList
     sealed record FileModel(string? Format, int Version, List<ServerEntry>? Servers);
 
     public static string Export(IEnumerable<ServerConfig> servers) => JsonSerializer.Serialize(
-        new FileModel(FormatName, 1, servers.Select(s => new ServerEntry(s.Name, s.Url, s.TokenId, s.SshUser)).ToList()), Json);
+        new FileModel(FormatName, 1, servers.Select(s => new ServerEntry(s.Name, s.Url, s.TokenId, s.SshUser, s.SkipGuestAgent)).ToList()), Json);
 
     /// <summary>Valid entries from a file the user picked; malformed ones are dropped, not trusted.</summary>
     /// <exception cref="FormatException">Not a Lynxmote server list.</exception>

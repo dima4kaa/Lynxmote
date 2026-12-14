@@ -6,7 +6,7 @@
         Width="960" Height="640" MinWidth="640" MinHeight="420"
         WindowStartupLocation="CenterOwner"
         RequestedThemeVariant="Dark"
-        Background="#0E1014">
+        Background="{DynamicResource Bg}">
 
   <!-- Always dark, like a real console, whatever the app theme. -->
   <Window.Styles>
@@ -17,20 +17,25 @@
     <Style Selector="TextBox.mono">
       <Setter Property="FontFamily" Value="Cascadia Mono, Consolas, Courier New" />
       <Setter Property="FontSize" Value="13" />
+      <Setter Property="CornerRadius" Value="7" />
+    </Style>
+    <Style Selector="TextBox.mono:focus /template/ Border#PART_BorderElement">
+      <Setter Property="Background" Value="{DynamicResource Bg}" />
+      <Setter Property="BorderBrush" Value="{StaticResource Brand}" />
     </Style>
     <Style Selector="Button.chip">
       <Setter Property="Padding" Value="10,4" />
-      <Setter Property="CornerRadius" Value="12" />
+      <Setter Property="CornerRadius" Value="7" />
       <Setter Property="FontSize" Value="12" />
-      <Setter Property="Background" Value="#1C2028" />
-      <Setter Property="Foreground" Value="#C9CED8" />
+      <Setter Property="Background" Value="{DynamicResource Hover}" />
+      <Setter Property="Foreground" Value="{DynamicResource Text}" />
       <Setter Property="FontFamily" Value="Cascadia Mono, Consolas, Courier New" />
     </Style>
     <Style Selector="Border.block">
-      <Setter Property="Background" Value="#14171D" />
-      <Setter Property="BorderBrush" Value="#232832" />
+      <Setter Property="Background" Value="{DynamicResource Surface}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource Line}" />
       <Setter Property="BorderThickness" Value="1" />
-      <Setter Property="CornerRadius" Value="8" />
+      <Setter Property="CornerRadius" Value="13" />
       <Setter Property="Padding" Value="12,10" />
       <Setter Property="Margin" Value="0,0,0,8" />
     </Style>
@@ -41,46 +46,61 @@
 
   <DockPanel Margin="{Binding $parent[Window].OffScreenMargin}">
     <!-- Header: also the title bar; the right margin leaves room for the caption buttons -->
-    <Border x:Name="TitleBar" DockPanel.Dock="Top" Background="#14171D" BorderBrush="#232832" BorderThickness="0,0,0,1" Height="40">
+    <Border x:Name="TitleBar" DockPanel.Dock="Top" Background="{DynamicResource Surface}" BorderBrush="{DynamicResource Line}" BorderThickness="0,0,0,1" Height="40">
       <DockPanel Margin="16,0,150,0">
-        <Button DockPanel.Dock="Right" Classes="chip" Content="{app:T 'Очистить  Ctrl+L'}" Click="Clear_Click" />
+        <Image Source="/Assets/app.ico" DockPanel.Dock="Left" Width="18" Height="18" Margin="0,0,10,0" RenderOptions.BitmapInterpolationMode="HighQuality" />
+        <Button x:Name="ClearButton" DockPanel.Dock="Right" Classes="chip" Content="{app:T 'Очистить  Ctrl+L'}" Click="Clear_Click" />
         <Button x:Name="UserButton" DockPanel.Dock="Right" Classes="chip" Margin="0,0,6,0" IsVisible="False"
                 Content="{app:T 'Сменить пользователя'}" Click="ChangeUser_Click" />
-        <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
-          <Ellipse x:Name="StatusDot" Width="8" Height="8" Fill="#F59E0B" />
-          <TextBlock x:Name="TargetText" FontWeight="SemiBold" Foreground="#E6E8EC" />
-          <TextBlock x:Name="StatusText" Foreground="#8A90A0" FontSize="12" VerticalAlignment="Center" />
-        </StackPanel>
+        <Grid ColumnDefinitions="8,Auto,*" ColumnSpacing="10" VerticalAlignment="Center">
+          <Ellipse x:Name="StatusDot" Width="8" Height="8" Fill="{DynamicResource WarningText}" />
+          <TextBlock x:Name="TargetText" Grid.Column="1" MaxWidth="190" TextTrimming="CharacterEllipsis" FontWeight="SemiBold" Foreground="{DynamicResource Text}" />
+          <TextBlock x:Name="StatusText" Grid.Column="2" TextTrimming="CharacterEllipsis" Foreground="{DynamicResource Muted}" FontSize="12" VerticalAlignment="Center" />
+        </Grid>
       </DockPanel>
     </Border>
 
     <!-- Quick commands -->
-    <ScrollViewer DockPanel.Dock="Top" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
-      <ItemsControl x:Name="Chips" Margin="16,10">
+    <DockPanel DockPanel.Dock="Top" Margin="16,7,16,7">
+      <Button x:Name="ModeButton" DockPanel.Dock="Right" VerticalAlignment="Top" Margin="12,2,0,0" IsVisible="False"
+              Classes="chip" Foreground="{DynamicResource AccentText}" Click="Mode_Click" />
+      <ItemsControl x:Name="Chips" IsEnabled="False">
         <ItemsControl.ItemsPanel>
           <ItemsPanelTemplate>
-            <StackPanel Orientation="Horizontal" Spacing="6" />
+            <WrapPanel Orientation="Horizontal" />
           </ItemsPanelTemplate>
         </ItemsControl.ItemsPanel>
         <ItemsControl.ItemTemplate>
           <DataTemplate x:DataType="x:String">
-            <Button Classes="chip" Content="{Binding}" Click="Chip_Click" />
+            <Button Classes="chip" Margin="0,2,6,2" Content="{Binding}" Click="Chip_Click" />
           </DataTemplate>
         </ItemsControl.ItemTemplate>
       </ItemsControl>
-    </ScrollViewer>
+    </DockPanel>
 
     <!-- Input -->
-    <Border DockPanel.Dock="Bottom" Background="#14171D" BorderBrush="#232832" BorderThickness="0,1,0,0" Padding="16,10">
+    <Border x:Name="InputBar" DockPanel.Dock="Bottom" Background="{DynamicResource Surface}" BorderBrush="{DynamicResource Line}" BorderThickness="0,1,0,0" Padding="16,10">
       <DockPanel>
         <Button x:Name="StopButton" DockPanel.Dock="Right" Classes="chip" Content="{app:T 'Прервать  Ctrl+C'}" IsVisible="False" Click="Stop_Click" />
-        <TextBlock x:Name="PromptText" DockPanel.Dock="Left" Classes="mono" Foreground="#4ADE80" VerticalAlignment="Center" Margin="0,0,10,0" />
-        <TextBox x:Name="Input" Classes="mono" Background="Transparent" BorderThickness="0" Foreground="#E6E8EC"
+        <TextBlock x:Name="PromptText" DockPanel.Dock="Left" Classes="mono" Foreground="{StaticResource TerminalCursor}" VerticalAlignment="Center" Margin="0,0,10,0" />
+        <TextBox x:Name="Input" Classes="mono" Background="Transparent" BorderThickness="0" Foreground="{DynamicResource Text}" CaretBrush="{StaticResource TerminalCursor}"
                  Watermark="{app:T 'Введите команду и нажмите Enter · ↑↓ история'}" KeyDown="Input_KeyDown" IsEnabled="False" />
       </DockPanel>
     </Border>
 
+    <Border x:Name="ShellBar" DockPanel.Dock="Bottom" IsVisible="False" Background="{DynamicResource Surface}"
+            BorderBrush="{DynamicResource Line}" BorderThickness="0,1,0,0" Padding="16,8">
+      <DockPanel>
+        <Button x:Name="ReconnectButton" DockPanel.Dock="Right" Classes="chip" IsVisible="False"
+                Content="{app:T 'Подключиться снова'}" Click="Reconnect_Click" />
+        <TextBlock x:Name="Dimensions" DockPanel.Dock="Right" Foreground="{DynamicResource AccentText}" Classes="mono" VerticalAlignment="Center" />
+        <TextBlock x:Name="ShellHint" TextWrapping="Wrap" Foreground="{DynamicResource Muted}" FontSize="12"
+                   VerticalAlignment="Center" Margin="0,0,8,0" />
+      </DockPanel>
+    </Border>
+
     <Panel>
+      <Border x:Name="ShellHost" IsVisible="False" Margin="16,2,12,8" ClipToBounds="True" />
       <!-- Output: one card per command -->
       <ScrollViewer x:Name="Scroll" Padding="16,4,16,8">
         <ItemsControl x:Name="Blocks">
@@ -92,11 +112,11 @@
                   <DockPanel IsVisible="{Binding Command, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
                     <TextBlock DockPanel.Dock="Right" FontSize="11" VerticalAlignment="Center" Text="{Binding Footer}"
                                Foreground="{Binding Failed, Converter={x:Static app:TerminalBlock.FooterBrush}}" />
-                    <TextBlock Classes="mono" Foreground="#91A7FF" TextWrapping="Wrap">
-                      <Run Text="$ " Foreground="#4ADE80" /><Run Text="{Binding Command}" />
+                    <TextBlock Classes="mono" Foreground="{DynamicResource AccentText}" TextWrapping="Wrap">
+                      <Run Text="$ " Foreground="{StaticResource TerminalCursor}" /><Run Text="{Binding Command}" />
                     </TextBlock>
                   </DockPanel>
-                  <SelectableTextBlock Classes="mono" Foreground="#C9CED8" TextWrapping="Wrap" Text="{Binding Output}"
+                  <SelectableTextBlock Classes="mono" Foreground="{DynamicResource Text}" TextWrapping="Wrap" Text="{Binding Output}"
                                        IsVisible="{Binding Output, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
                 </StackPanel>
               </Border>
@@ -106,28 +126,28 @@
       </ScrollViewer>
 
       <!-- SSH login, shown until connected -->
-      <Border x:Name="LoginPanel" IsVisible="False" Background="#0E1014">
+      <ScrollViewer x:Name="LoginPanel" IsVisible="False" Background="{DynamicResource Bg}" Padding="8,8,8,16">
         <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="10" Width="300">
-          <TextBlock Text="{app:T 'Вход по SSH'}" FontSize="18" FontWeight="SemiBold" Foreground="#E6E8EC" />
-          <TextBlock x:Name="LoginHint" Foreground="#8A90A0" FontSize="12" TextWrapping="Wrap" />
-          <TextBox x:Name="AddressBox" IsVisible="False" Watermark="{app:T 'Адрес VM, например 192.168.1.50'}" />
+          <TextBlock Text="{app:T 'Вход по SSH'}" FontSize="18" FontWeight="SemiBold" Foreground="{DynamicResource Text}" />
+          <TextBlock x:Name="LoginHint" Foreground="{DynamicResource Muted}" FontSize="12" TextWrapping="Wrap" />
+          <TextBox x:Name="AddressBox" IsVisible="False" Watermark="{app:T 'Адрес машины или адрес:порт'}" />
           <TextBox x:Name="UserBox" Text="root" Watermark="{app:T 'Пользователь'}" />
           <TextBox x:Name="PasswordBox" PasswordChar="•" Watermark="{app:T 'Пароль'}" KeyDown="Password_KeyDown" />
-          <Border x:Name="HostKeyPanel" IsVisible="False" Background="#14171D" CornerRadius="8" Padding="10">
+          <Border x:Name="HostKeyPanel" IsVisible="False" Background="{DynamicResource Surface}" CornerRadius="8" Padding="10">
             <StackPanel Spacing="6">
-              <TextBlock FontSize="12" Foreground="#C9CED8" TextWrapping="Wrap"
+              <TextBlock FontSize="12" Foreground="{DynamicResource Text}" TextWrapping="Wrap"
                          Text="{app:T 'Первое подключение к этому серверу. Сверьте отпечаток ключа (на сервере: ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub):'}" />
-              <SelectableTextBlock x:Name="HostKeyText" Classes="mono" FontSize="11" Foreground="#E6E8EC" TextWrapping="Wrap" />
+              <SelectableTextBlock x:Name="HostKeyText" Classes="mono" FontSize="11" Foreground="{DynamicResource Text}" TextWrapping="Wrap" />
               <CheckBox x:Name="TrustBox" Content="{app:T 'Отпечаток совпадает, доверять'}" FontSize="12" />
             </StackPanel>
           </Border>
           <TextBlock x:Name="LoginError" Foreground="#F87171" FontSize="12" TextWrapping="Wrap" />
           <Button x:Name="LoginButton" Classes="accent" Content="{app:T 'Подключиться'}" HorizontalAlignment="Stretch"
                   HorizontalContentAlignment="Center" Padding="0,8" Click="Login_Click" />
-          <TextBlock Foreground="#8A90A0" FontSize="11" TextWrapping="Wrap"
+          <TextBlock Foreground="{DynamicResource Muted}" FontSize="11" TextWrapping="Wrap"
                      Text="{app:T 'Пароль хранится зашифрованным для вашей учётной записи Windows.'}" />
         </StackPanel>
-      </Border>
+      </ScrollViewer>
     </Panel>
   </DockPanel>
 </Window>

@@ -41,20 +41,31 @@ public partial class FilesWindow : Window
     public FilesWindow(ResourceRow row, MainViewModel vm) : this()
     {
         Title = TitleText.Text = L.F("Файлы: {0}", row.Name);
-        StatusText.Text = L.T("подключение…");
-        Opened += async (_, _) =>
+        async Task ConnectAsync()
         {
+            StatusText.Text = L.T("подключение…");
+            LoginButton.IsVisible = false;
             (_terminal, var problem) = await TerminalWindow.ConnectSavedAsync(row, vm);
-            if (_closed) _terminal?.Dispose();
+            if (_closed)
+            {
+                _terminal?.Dispose();
+                return;
+            }
             if (_terminal is null)
             {
                 StatusText.Text = problem;
+                LoginButton.IsVisible = row.Running && LoginWindow.Available(row, vm);
                 return;
             }
             StatusText.Text = L.T("Только просмотр: содержимое папки читается, когда вы её раскрываете.");
             var root = new FileNode("/", "/", true, LoadAsync);
             Tree.ItemsSource = new[] { root };
             root.IsExpanded = true;
+        }
+        this.OnFirstOpen(ConnectAsync);
+        LoginButton.Click += async (_, _) =>
+        {
+            if (await LoginWindow.ShowForAsync(this, row, vm) && !_closed) await ConnectAsync();
         };
         Closed += (_, _) =>
         {
@@ -69,9 +80,13 @@ public partial class FilesWindow : Window
         string? note = null;
         try
         {
-            var r = await _terminal!.RunAsync(Shell.ListCommand(folder.Path), default);
-            // ls: 0 is fine, 1 means some entries can't be read, 2 the folder itself; other codes are ssh, pct or qm failing.
-            if (r.ExitCode is 0 or 1) entries = Shell.ParseList(r.Output);
+            var windows = _terminal as SshTerminal;
+            var r = windows is { IsWindows: true }
+                ? await windows.ListWindowsAsync(folder.Path, default)
+                : await _terminal!.RunAsync(Shell.ListCommand(folder.Path), default);
+            if (windows is { IsWindows: true } && r.ExitCode == 0) entries = WindowsGuest.ParseFiles(r.Output);
+            // ls returns 1 when some entries can't be read.
+            else if (windows is not { IsWindows: true } && r.ExitCode is 0 or 1) entries = Shell.ParseList(r.Output);
             else note = r.Output.Length > 0 ? r.Output : L.T("нет доступа");
         }
         catch (Exception e)

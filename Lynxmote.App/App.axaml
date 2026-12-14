@@ -1,37 +1,53 @@
 <Application xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:app="using:Lynxmote.App"
+             xmlns:notes="using:Avalonia.Controls.Notifications"
              x:Class="Lynxmote.App.App"
              RequestedThemeVariant="Default">
   <Application.Resources>
     <ResourceDictionary>
       <ResourceDictionary.ThemeDictionaries>
         <ResourceDictionary x:Key="Light">
-          <!-- Warm beige paper instead of pure white: easier on the eyes. -->
-          <SolidColorBrush x:Key="Bg" Color="#EFEAE0" />
-          <SolidColorBrush x:Key="Surface" Color="#F8F5EE" />
-          <SolidColorBrush x:Key="Line" Color="#E2DBCD" />
-          <SolidColorBrush x:Key="Text" Color="#2B2620" />
-          <SolidColorBrush x:Key="Muted" Color="#7A7166" />
-          <SolidColorBrush x:Key="Hover" Color="#F0EADE" />
-          <SolidColorBrush x:Key="Selected" Color="#E4E2F0" />
-          <SolidColorBrush x:Key="AccentText" Color="#3B5BDB" />
+          <SolidColorBrush x:Key="Bg" Color="#EAEAF0" />
+          <SolidColorBrush x:Key="Surface" Color="#F9F9FC" />
+          <SolidColorBrush x:Key="Line" Color="#DADDE9" />
+          <SolidColorBrush x:Key="Text" Color="#162036" />
+          <SolidColorBrush x:Key="Muted" Color="#5B657A" />
+          <SolidColorBrush x:Key="Hover" Color="#E9EBF4" />
+          <SolidColorBrush x:Key="Selected" Color="#E0E7FD" />
+          <SolidColorBrush x:Key="AccentText" Color="#355CD1" />
+          <SolidColorBrush x:Key="Memory" Color="#169982" />
+          <SolidColorBrush x:Key="Disk" Color="#8270CB" />
+          <SolidColorBrush x:Key="HealthyText" Color="#12743E" />
+          <SolidColorBrush x:Key="WarningText" Color="#915500" />
+          <SolidColorBrush x:Key="CriticalText" Color="#B42C3E" />
+          <StreamGeometry x:Key="IconTheme">M21.3 14.5 A9.65 9.65 0 1 1 9.5 2.7 A7.8 7.8 0 0 0 21.3 14.5 Z M17.7 16.8 A9.8 9.8 0 0 1 7.2 6.3 A7.6 7.6 0 0 0 17.7 16.8 Z</StreamGeometry>
         </ResourceDictionary>
         <ResourceDictionary x:Key="Dark">
-          <SolidColorBrush x:Key="Bg" Color="#0E0F13" />
-          <SolidColorBrush x:Key="Surface" Color="#15171C" />
-          <SolidColorBrush x:Key="Line" Color="#24272E" />
-          <SolidColorBrush x:Key="Text" Color="#E6E8EC" />
-          <SolidColorBrush x:Key="Muted" Color="#8A90A0" />
-          <SolidColorBrush x:Key="Hover" Color="#1B1E24" />
-          <SolidColorBrush x:Key="Selected" Color="#1D2742" />
-          <SolidColorBrush x:Key="AccentText" Color="#91A7FF" />
+          <SolidColorBrush x:Key="Bg" Color="#0E121C" />
+          <SolidColorBrush x:Key="Surface" Color="#171D2C" />
+          <SolidColorBrush x:Key="Line" Color="#293246" />
+          <SolidColorBrush x:Key="Text" Color="#F0F3FF" />
+          <SolidColorBrush x:Key="Muted" Color="#A3B0C9" />
+          <SolidColorBrush x:Key="Hover" Color="#222B40" />
+          <SolidColorBrush x:Key="Selected" Color="#273651" />
+          <SolidColorBrush x:Key="AccentText" Color="#A5BAFF" />
+          <SolidColorBrush x:Key="Memory" Color="#78E3C9" />
+          <SolidColorBrush x:Key="Disk" Color="#AFA3FC" />
+          <SolidColorBrush x:Key="HealthyText" Color="#50DB8E" />
+          <SolidColorBrush x:Key="WarningText" Color="#FFB440" />
+          <SolidColorBrush x:Key="CriticalText" Color="#FF8089" />
+          <StreamGeometry x:Key="IconTheme">M11 1 H13 V5 H11 Z M11 19 H13 V23 H11 Z M1 11 H5 V13 H1 Z M19 11 H23 V13 H19 Z M3.5 5 L5 3.5 7.5 6 6 7.5 Z M16.5 18 L18 16.5 20.5 19 19 20.5 Z M3.5 19 L6 16.5 7.5 18 5 20.5 Z M16.5 6 L19 3.5 20.5 5 18 7.5 Z M12 6.5 A5.5 5.5 0 1 1 12 17.5 A5.5 5.5 0 1 1 12 6.5 Z M12 8.5 A3.5 3.5 0 1 0 12 15.5 A3.5 3.5 0 1 0 12 8.5 Z</StreamGeometry>
         </ResourceDictionary>
       </ResourceDictionary.ThemeDictionaries>
+      <SolidColorBrush x:Key="Brand" Color="#6A87FF" />
+      <SolidColorBrush x:Key="TerminalCursor" Color="#93FFDB" />
+      <StreamGeometry x:Key="IconTerminal">M2 5 L3.5 3.5 12 12 3.5 20.5 2 19 9 12 Z M12 18 H22 V20 H12 Z</StreamGeometry>
+      <StreamGeometry x:Key="IconClose">M3 4.5 L4.5 3 12 10.5 19.5 3 21 4.5 13.5 12 21 19.5 19.5 21 12 13.5 4.5 21 3 19.5 10.5 12 Z</StreamGeometry>
 
       <StreamGeometry x:Key="IconSearch">M15.5 14h-.79l-.28-.27C15.41 12.59 16 11.11 16 9.5 16 5.91 13.09 3 9.5 3S3 5.91 3 9.5 5.91 16 9.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z</StreamGeometry>
       <StreamGeometry x:Key="IconBell">M12 22c1.1 0 2-.9 2-2h-4c0 1.1.89 2 2 2zm6-6v-5c0-3.07-1.64-5.64-4.5-6.32V4c0-.83-.67-1.5-1.5-1.5s-1.5.67-1.5 1.5v.68C7.63 5.36 6 7.92 6 11v5l-2 2v1h16v-1l-2-2z</StreamGeometry>
       <StreamGeometry x:Key="IconPlus">M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z</StreamGeometry>
-      <StreamGeometry x:Key="IconTheme">M20 8.69V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12 20 8.69zM12 18V6c3.31 0 6 2.69 6 6s-2.69 6-6 6z</StreamGeometry>
       <StreamGeometry x:Key="IconSettings">M19.14 12.94c.04-.3.06-.61.06-.94 0-.32-.02-.64-.07-.94l2.03-1.58c.18-.14.23-.41.12-.61l-1.92-3.32c-.12-.22-.37-.29-.59-.22l-2.39.96c-.5-.38-1.03-.7-1.62-.94l-.36-2.54c-.04-.24-.24-.41-.48-.41h-3.84c-.24 0-.43.17-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96c-.22-.08-.47 0-.59.22L2.74 8.87c-.12.21-.08.47.12.61l2.03 1.58c-.05.3-.09.63-.09.94s.02.64.07.94l-2.03 1.58c-.18.14-.23.41-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32c.12-.22.07-.47-.12-.61l-2.01-1.58zM12 15.6c-1.98 0-3.6-1.62-3.6-3.6s1.62-3.6 3.6-3.6 3.6 1.62 3.6 3.6-1.62 3.6-3.6 3.6z</StreamGeometry>
       <StreamGeometry x:Key="IconChevronDown">M7.41 8.59 12 13.17l4.59-4.58L18 10l-6 6-6-6 1.41-1.41z</StreamGeometry>
       <StreamGeometry x:Key="IconChevronRight">M8.59 16.59 13.17 12 8.59 7.41 10 6l6 6-6 6-1.41-1.41z</StreamGeometry>
@@ -43,37 +59,77 @@
   <Application.Styles>
     <FluentTheme>
       <FluentTheme.Palettes>
-        <ColorPaletteResources x:Key="Light" Accent="#4C6EF5" RegionColor="#F8F5EE" />
-        <ColorPaletteResources x:Key="Dark" Accent="#5C7CFA" RegionColor="#15171C" />
+        <ColorPaletteResources x:Key="Light" Accent="#4764DC" RegionColor="#F9F9FC" />
+        <ColorPaletteResources x:Key="Dark" Accent="#6A87FF" RegionColor="#171D2C" />
       </FluentTheme.Palettes>
     </FluentTheme>
     <StyleInclude Source="avares://Avalonia.Controls.DataGrid/Themes/Fluent.xaml" />
 
+    <Style Selector=":is(Window)">
+      <Setter Property="Foreground" Value="{DynamicResource Text}" />
+    </Style>
     <Style Selector="TextBlock.muted">
       <Setter Property="Foreground" Value="{DynamicResource Muted}" />
+    </Style>
+    <Style Selector="TextBox.search /template/ TextBlock#PART_Watermark, TextBox.mono /template/ TextBlock#PART_Watermark">
+      <Setter Property="Foreground" Value="{DynamicResource Muted}" />
+      <Setter Property="Opacity" Value="1" />
+    </Style>
+    <Style Selector="notes|NotificationCard">
+      <Setter Property="Background" Value="{DynamicResource Surface}" />
+      <Setter Property="Foreground" Value="{DynamicResource Text}" />
+      <Setter Property="CornerRadius" Value="8" />
+    </Style>
+    <Style Selector="TextBlock.temperature" x:DataType="app:ResourceRow">
+      <Setter Property="Text" Value="{Binding TempText}" />
+      <Setter Property="Foreground">
+        <MultiBinding Converter="{x:Static app:Converters.TempBrush}">
+          <Binding Path="Temp" />
+          <Binding Path="$self.ActualThemeVariant" />
+        </MultiBinding>
+      </Setter>
     </Style>
     <Style Selector="Border.card">
       <Setter Property="Background" Value="{DynamicResource Surface}" />
       <Setter Property="BorderBrush" Value="{DynamicResource Line}" />
       <Setter Property="BorderThickness" Value="1" />
-      <Setter Property="CornerRadius" Value="10" />
+      <Setter Property="CornerRadius" Value="13" />
       <Setter Property="Padding" Value="16" />
     </Style>
     <Style Selector="Button.icon, ToggleButton.icon">
       <Setter Property="Background" Value="Transparent" />
+      <Setter Property="Foreground" Value="{DynamicResource Text}" />
       <Setter Property="BorderThickness" Value="0" />
       <Setter Property="Padding" Value="8,6" />
       <Setter Property="CornerRadius" Value="6" />
       <Setter Property="VerticalAlignment" Value="Center" />
     </Style>
+    <Style Selector="ToggleButton.icon:checked /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="{StaticResource Brand}" />
+      <Setter Property="Foreground" Value="White" />
+    </Style>
+    <Style Selector="ToggleButton.icon:checked PathIcon">
+      <Setter Property="Foreground" Value="White" />
+    </Style>
     <Style Selector="ProgressBar.thin">
       <Setter Property="MinWidth" Value="0" />
-      <Setter Property="MinHeight" Value="4" />
-      <Setter Property="Height" Value="4" />
-      <Setter Property="CornerRadius" Value="2" />
+      <Setter Property="MinHeight" Value="5" />
+      <Setter Property="Height" Value="5" />
+      <Setter Property="CornerRadius" Value="3" />
       <Setter Property="Maximum" Value="100" />
       <Setter Property="Background" Value="{DynamicResource Line}" />
+      <Setter Property="Foreground" Value="{StaticResource Brand}" />
       <Setter Property="VerticalAlignment" Value="Center" />
+    </Style>
+    <Style Selector="ProgressBar.thin.memory">
+      <Setter Property="Foreground" Value="{DynamicResource Memory}" />
+    </Style>
+    <Style Selector="ProgressBar.thin.disk">
+      <Setter Property="Foreground" Value="{DynamicResource Disk}" />
+    </Style>
+    <!-- A high reading takes precedence over the metric colour. -->
+    <Style Selector="ProgressBar.thin.high">
+      <Setter Property="Foreground" Value="{Binding $self.Value, Converter={x:Static app:Converters.LoadBrush}}" />
     </Style>
   </Application.Styles>
 </Application>

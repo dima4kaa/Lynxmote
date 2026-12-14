@@ -21,6 +21,17 @@ public partial class SourceState(IResourceSource source, Func<string, Thresholds
     public IResourceSource Source { get; } = source;
     public AlertEngine Engine { get; } = new(id => thresholdsFor(source.Key + ":" + id));
     public string Title => Source.Title;
+    public bool SkipGuestAgent
+    {
+        get => Source is ProxmoxSource { SkipGuestAgent: true };
+        set
+        {
+            if (Source is not ProxmoxSource pve || pve.SkipGuestAgent == value) return;
+            pve.SkipGuestAgent = value;
+            LastPoll = default;
+            OnPropertyChanged();
+        }
+    }
     public DateTime LastPoll { get; set; }
     public bool Busy { get; set; }
     /// <summary>The server's last reported problem, so it is announced once and not on every poll.</summary>
@@ -29,7 +40,11 @@ public partial class SourceState(IResourceSource source, Func<string, Thresholds
 }
 
 /// <summary>One line of a multi-server widget: who, a short value, and a 0..100 bar.</summary>
-public sealed record WidgetLine(ResourceRow Row, string Value, double Pct);
+public sealed record WidgetLine(ResourceRow Row, string Value, double Pct, string Metric = "cpu")
+{
+    public bool IsMemory => Metric == "ram";
+    public bool IsDisk => Metric == "disk";
+}
 
 /// <summary>A floating card over the table; Row is null until its resource has loaded.</summary>
 public partial class WidgetVm(WidgetConfig config) : ObservableObject
@@ -83,27 +98,28 @@ public partial class WidgetVm(WidgetConfig config) : ObservableObject
         Row = pool.FirstOrDefault();
         if (IsGroup)
         {
-            Lines = pool.Select(r => new WidgetLine(r, r.Running ? L.F("CPU {0:0}%  RAM {1:0}%", r.Cpu, r.MemPct) : r.StatusText, r.Cpu)).ToList();
+            Lines = pool.Select(r => new WidgetLine(r, r.Running && !r.Stale
+                ? $"CPU {r.CpuText}  RAM {r.MemPctText}" : r.StatusText, r.Stale ? 0 : r.Cpu ?? 0)).ToList();
         }
         else if (IsTop)
         {
-            Func<ResourceRow, double> metric = Config.Metric switch
+            Func<ResourceRow, double?> metric = Config.Metric switch
             {
                 "ram" => r => r.MemPct,
                 "disk" => r => r.DiskPct,
                 _ => r => r.Cpu, // also old "temp" widgets: VMs and containers have no sensors
             };
-            Lines = pool.Where(r => r.Running).OrderByDescending(metric).Take(Math.Max(1, Config.Count))
-                .Select(r => new WidgetLine(r, $"{metric(r):0}%", Math.Min(100, metric(r)))).ToList();
+            Lines = pool.Where(r => r.Running && !r.Stale && metric(r).HasValue).OrderByDescending(metric).Take(Math.Max(1, Config.Count))
+                .Select(r => new WidgetLine(r, ResourceRow.FormatPercent(metric(r)), Math.Min(100, metric(r)!.Value), Config.Metric)).ToList();
         }
         else if (IsSummary)
         {
             var running = pool.Where(r => r.Running && !r.Stale).ToList();
             SummaryRunning = $"{running.Count}/{pool.Count}";
-            SummaryCpu = running.Count == 0 ? "—" : $"{running.Average(r => r.Cpu):0}%";
+            SummaryCpu = ResourceRow.FormatPercent(running.Average(r => r.Cpu));
             // Only nodes have sensors: take the nodes the selection runs on.
             var temps = rows.Values
-                .Where(n => n.IsNode && n.Temp is not null && pool.Any(r => r.SourceKey == n.SourceKey && r.Node == n.Node))
+                .Where(n => n.IsNode && n.Running && !n.Stale && n.Temp is not null && pool.Any(r => r.SourceKey == n.SourceKey && r.Node == n.Node))
                 .Select(n => n.Temp!.Value).ToList();
             SummaryTemp = temps.Count == 0 ? "—" : $"{temps.Max():0} °C";
             SummaryProblems = pool.Count(r => r.HasProblem);
@@ -126,17 +142,23 @@ public partial class WidgetVm(WidgetConfig config) : ObservableObject
     partial void OnNetChanged(bool value) => Config.Net = value;
 }
 
-public partial class MainViewModel : ObservableObject
+public partial class MainViewModel : ObservableObject, IDisposable
 {
-    const int MaxEvents = 300;
     public static string NoSection => L.T("Без раздела");
 
     readonly AppSettings _settings;
+    readonly EventJournal? _journal;
+    readonly DispatcherTimer _timer = new() { Interval = TimeSpan.FromMilliseconds(250) };
     readonly Dictionary<string, ResourceRow> _rows = [];
 
-    public MainViewModel(AppSettings? settings = null)
+    public MainViewModel(AppSettings? settings = null, EventJournal? journal = null)
     {
         _settings = settings ?? AppSettings.Load();
+        _journal = journal;
+        // Restoring history must not replay notifications or feed old readings to AlertEngine.
+        if (_journal is not null)
+            foreach (var e in _journal.Read()) Events.Add(e);
+        JournalProblem = _journal?.Problem;
         View = new DataGridCollectionView(Rows) { Filter = o => Matches((ResourceRow)o) };
         Tabs.Add(new SheetTab(L.T("Все"), isAll: true));
         foreach (var name in _settings.Tabs) Tabs.Add(new SheetTab(name));
@@ -149,9 +171,15 @@ public partial class MainViewModel : ObservableObject
             Sources.Add(NewSource(new ProxmoxSource(cfg, Secrets.Unprotect(cfg.ProtectedSecret) ?? "")));
         Sources.CollectionChanged += (_, _) => OnPropertyChanged(nameof(HasSources));
 
-        var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(250) };
-        timer.Tick += (_, _) => PollDue();
-        timer.Start();
+        _timer.Tick += (_, _) => PollDue();
+        _timer.Start();
+    }
+
+    public void Dispose()
+    {
+        _timer.Stop();
+        foreach (var source in Sources) (source.Source as IDisposable)?.Dispose();
+        Sources.Clear(); // ignore replies that were still in flight at shutdown
     }
 
     public ObservableCollection<ResourceRow> Rows { get; } = [];
@@ -159,11 +187,16 @@ public partial class MainViewModel : ObservableObject
     public ObservableCollection<ResourceRow> Nodes { get; } = [];
     public DataGridCollectionView View { get; }
     public ObservableCollection<AlertEvent> Events { get; } = [];
+    [ObservableProperty] private string? _journalProblem;
+    public string JournalHint => L.F(DemoOnly ? "Отдельный журнал демо · до {0} событий" : "На этом компьютере · до {0} событий", EventJournal.Limit);
     public ObservableCollection<SheetTab> Tabs { get; } = [];
     public ObservableCollection<SourceState> Sources { get; } = [];
     public ObservableCollection<WidgetVm> Widgets { get; } = [];
     public IReadOnlyList<string> Sections => _settings.Sections;
     public bool HasSources => Sources.Count > 0;
+    public bool DemoOnly => _settings.DemoOnly;
+    public bool CloseToTray => _settings.CloseToTray;
+    public bool DesktopNotifications => _settings.DesktopNotifications;
     public string Theme => _settings.Theme;
 
     public string Language
@@ -192,7 +225,8 @@ public partial class MainViewModel : ObservableObject
 
     [ObservableProperty] private string _search = "";
     [ObservableProperty] private bool _onlyProblems;
-    [ObservableProperty] private bool _isLogOpen;
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(InspectorOpen))] private bool _isLogOpen;
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(InspectorOpen))] private bool _roomForBothPanels;
     [ObservableProperty] private string _newTabName = "";
     [ObservableProperty] private SheetTab? _selectedTab;
     /// <summary>What the inspector shows: the selected table row or node card.</summary>
@@ -202,9 +236,12 @@ public partial class MainViewModel : ObservableObject
 
     public bool InspectorOpen
     {
-        get => _settings.InspectorOpen;
+        // On a laptop the log borrows the inspector's space without changing its saved preference.
+        get => _settings.InspectorOpen && (!IsLogOpen || RoomForBothPanels);
         set
         {
+            if (value && !RoomForBothPanels) IsLogOpen = false;
+            if (_settings.InspectorOpen == value) return;
             _settings.InspectorOpen = value;
             _settings.Save();
             OnPropertyChanged();
@@ -216,6 +253,7 @@ public partial class MainViewModel : ObservableObject
     [ObservableProperty] private string _cpuSummary = "—";
     [ObservableProperty] private string _tempSummary = "—";
     [ObservableProperty] private int _problemsCount;
+    [ObservableProperty] private string _traySummary = "";
 
     partial void OnSearchChanged(string value) => View.Refresh();
     partial void OnOnlyProblemsChanged(bool value) => View.Refresh();
@@ -224,12 +262,20 @@ public partial class MainViewModel : ObservableObject
     partial void OnSelectedChanged(ResourceRow? value) => _ = LoadAddressAsync(value);
 
     /// <summary>Found addresses are kept; a miss (no guest agent yet) is retried on the next selection.</summary>
-    async Task LoadAddressAsync(ResourceRow? row)
+    public async Task LoadAddressAsync(ResourceRow? row)
     {
-        if (row is null || row.Address is not null || SourceOf(row) is not { } source) return;
+        if (row is null || !row.Running || row.Agentless || row.LoadingAddress || row.Address is not null || SourceOf(row) is not { } source) return;
+        row.LoadingAddress = true;
         row.AddressText = "…";
-        row.Address = await source.AddressAsync(row.LocalId, row.Node, default);
-        row.AddressText = row.Address ?? (row.LocalId.StartsWith("qemu/") ? L.T("нужен qemu-guest-agent") : L.T("неизвестен"));
+        try
+        {
+            var node = row.Node;
+            var address = await source.AddressAsync(row.LocalId, node, default);
+            if (!row.Running || row.Agentless || node != row.Node) return;
+            row.Address ??= address;
+            row.AddressText = row.Address ?? L.T("неизвестен");
+        }
+        finally { row.LoadingAddress = false; }
     }
 
     partial void OnNodeFilterChanged(string? value)
@@ -301,9 +347,11 @@ public partial class MainViewModel : ObservableObject
 
     public bool HasOwnThresholds(string key) => _settings.ThresholdsOf.ContainsKey(key);
 
-    public void SetGlobalThresholds(Thresholds t)
+    public void SavePreferences(Thresholds t, bool closeToTray, bool desktopNotifications)
     {
         _settings.Thresholds = t;
+        _settings.CloseToTray = closeToTray;
+        _settings.DesktopNotifications = desktopNotifications;
         _settings.Save();
     }
 
@@ -440,19 +488,29 @@ public partial class MainViewModel : ObservableObject
             if (SourceOf(r) is not { } source) continue;
             try
             {
-                Push(new AlertEvent(DateTime.Now, Severity.Info, r.Name, await source.ApplyAsync(r.LocalId, action, default), r.Key));
+                Push(new AlertEvent(DateTime.Now, Severity.Info, r.Name, await source.ApplyAsync(r.LocalId, action, default), r.Key, source.Title));
                 r.Expect(action);
             }
             catch (Exception e)
             {
                 Log.Write(r.Name, $"{action} failed: {e}");
-                Push(new AlertEvent(DateTime.Now, Severity.Warning, r.Name, L.F("Ошибка: {0}", ProxmoxSource.Describe(e)), r.Key));
+                Push(new AlertEvent(DateTime.Now, Severity.Warning, r.Name, L.F("Ошибка: {0}", ProxmoxSource.Describe(e)), r.Key, source.Title));
             }
         }
     }
 
-    [RelayCommand]
-    void ClearEvents() => Events.Clear();
+    public void ClearEvents()
+    {
+        if (SaveEvents([])) Events.Clear();
+    }
+
+    bool SaveEvents(IEnumerable<AlertEvent> events)
+    {
+        if (_journal is null) return true;
+        var saved = _journal.Save(events);
+        JournalProblem = _journal.Problem;
+        return saved;
+    }
 
     /// <summary>The row for an event, with the tab and filters cleared if they hide it; null if it is gone.</summary>
     public ResourceRow? Reveal(string key)
@@ -482,10 +540,11 @@ public partial class MainViewModel : ObservableObject
     async Task PollAsync(SourceState s)
     {
         var real = s.Source is ProxmoxSource; // the demo's made-up alerts stay out of the log
+        var reports = new List<AlertEvent>();
         void Report(AlertEvent e)
         {
             if (real) Log.Write(s.Title, $"{e.Severity}: {e.ResourceName}: {e.Message}");
-            Push(e);
+            reports.Add(e with { SourceName = e.Id is null ? null : s.Title });
         }
         s.Busy = true;
         s.LastPoll = DateTime.UtcNow;
@@ -513,14 +572,17 @@ public partial class MainViewModel : ObservableObject
             {
                 s.Online = false;
                 if (real) Log.Write(s.Title, "poll failed: " + e);
-                Push(new AlertEvent(DateTime.Now, Severity.Critical, s.Title, L.F("Нет связи: {0}", ProxmoxSource.Describe(e))));
+                reports.Add(new AlertEvent(DateTime.Now, Severity.Critical, s.Title, L.F("Нет связи: {0}", ProxmoxSource.Describe(e))));
                 foreach (var row in Rows.Where(r => r.SourceKey == s.Source.Key)) row.MarkStale();
+                foreach (var w in Widgets) w.Refresh(_rows);
+                if (OnlyProblems) View.Refresh();
             }
         }
         finally
         {
             s.Busy = false;
         }
+        if (reports.Count > 0) Publish(reports);
         UpdateSummary();
     }
 
@@ -534,6 +596,7 @@ public partial class MainViewModel : ObservableObject
             if (_rows.TryGetValue(key, out var row))
             {
                 row.Update(snap, ThresholdsFor(key));
+                if (Selected == row && row.AddressText == "…") _ = LoadAddressAsync(row);
                 continue;
             }
             // Fill the row before adding it: the table filter decides on IsNode when the row arrives.
@@ -569,10 +632,11 @@ public partial class MainViewModel : ObservableObject
         var guests = Rows.Where(r => !r.IsNode).ToList();
         NodesSummary = $"{nodes.Count(n => n.Running && !n.Stale)}/{nodes.Count}";
         GuestsSummary = $"{guests.Count(g => g.Running && !g.Stale)}/{guests.Count}";
-        CpuSummary = nodes.Count == 0 ? "—" : $"{nodes.Average(n => n.Cpu):0}%";
-        var temps = nodes.Where(n => n.Temp is not null).Select(n => n.Temp!.Value).ToList();
+        CpuSummary = ResourceRow.FormatPercent(nodes.Where(n => n.Running && !n.Stale).Average(n => n.Cpu));
+        var temps = nodes.Where(n => n.Running && !n.Stale && n.Temp is not null).Select(n => n.Temp!.Value).ToList();
         TempSummary = temps.Count == 0 ? "—" : $"{temps.Max():0} °C";
         ProblemsCount = Rows.Count(r => r.HasProblem);
+        TraySummary = Rows.Count == 0 ? "" : L.F("Ноды {0} · VM и LXC {1} · Проблемы {2}", NodesSummary, GuestsSummary, ProblemsCount);
         foreach (var tab in Tabs)
             tab.Count = tab.IsAll ? guests.Count : guests.Count(r => _settings.TabOf.GetValueOrDefault(r.Key) == tab.Name);
         foreach (var n in nodes)
@@ -582,11 +646,18 @@ public partial class MainViewModel : ObservableObject
         }
     }
 
-    void Push(AlertEvent e)
+    void Push(AlertEvent e) => Publish([e]);
+
+    void Publish(IReadOnlyList<AlertEvent> batch)
     {
-        Events.Insert(0, e);
-        if (Events.Count > MaxEvents) Events.RemoveAt(Events.Count - 1);
-        Alert?.Invoke(e);
+        foreach (var e in batch)
+        {
+            Events.Insert(0, e);
+            if (Events.Count > EventJournal.Limit) Events.RemoveAt(Events.Count - 1);
+        }
+        // One atomic replacement per update, even if a node and all its guests go offline together.
+        SaveEvents(Events);
+        foreach (var e in batch) Alert?.Invoke(e);
     }
 
     bool Matches(ResourceRow r) =>

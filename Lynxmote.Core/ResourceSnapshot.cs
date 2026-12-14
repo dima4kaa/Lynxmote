@@ -11,18 +11,26 @@ public sealed record ResourceSnapshot(
     ResourceKind Kind,
     string Node,
     bool Running,
-    double Cpu, // 0..1
+    double? Cpu, // 0..1, null if no reading
     long MemUsed,
     long MemTotal,
     long DiskUsed,
     long DiskTotal,
     double? TempC, // read over SSH on real nodes
-    long NetIn, // bytes/s
-    long NetOut,
+    long? NetIn, // bytes/s, unknown until the second counter sample
+    long? NetOut,
     int? Connections, // needs SSH on real nodes
     TimeSpan Uptime,
     string? Note = null, // why a real node's SSH figures or a VM's disk are missing, e.g. no saved SSH login
-    bool NeedsLogin = false); // the note goes away once the user saves an SSH login for this machine
+    bool NeedsLogin = false,
+    bool CpuFromSsh = false,
+    bool MemoryFromSsh = false,
+    DateTime? SshReadAt = null,
+    DateTime? DiskReadAt = null,
+    string? GuestIps = null, // measured inside the guest
+    bool Agentless = false,
+    string? SuggestedAddress = null,
+    bool GuestSshOnline = false);
 
 /// <summary>Where snapshots come from: the demo cluster or a real Proxmox server.</summary>
 public interface IResourceSource

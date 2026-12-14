@@ -13,6 +13,7 @@ public sealed class ServerConfig
     public string TokenId { get; set; } = "";
     public string? ProtectedSecret { get; set; }
     public string? PinnedCert { get; set; } // SHA-256 of a self-signed cert the user confirmed
+    public bool SkipGuestAgent { get; set; } // QEMU guests use direct SSH, even before the first poll
     public string? SshUser { get; set; }
     public string? ProtectedSshPassword { get; set; } // null with SshUser set: login by SSH key
     public Dictionary<string, string> SshHostKeys { get; set; } = []; // host -> SHA-256 fingerprint the user confirmed
@@ -73,11 +74,17 @@ public sealed class AppSettings
     }
 
     [JsonIgnore] public string FilePath { get; private set; } = DefaultPath;
+    [JsonIgnore] public bool DemoOnly { get; private init; }
+
+    /// <summary>A standalone demo never adopts, loads or saves the user's real connections.</summary>
+    public static AppSettings OfflineDemo() => new() { Demo = true, DemoOnly = true };
 
     public bool Demo { get; set; }
     public string Theme { get; set; } = "Dark";
     public bool InspectorOpen { get; set; } = true;
     public bool NodesCollapsed { get; set; }
+    public bool CloseToTray { get; set; } = true;
+    public bool DesktopNotifications { get; set; } = true;
     public string Language { get; set; } = "ru";
     public List<ServerConfig> Servers { get; set; } = [];
     public List<string> Tabs { get; set; } = [];
@@ -111,6 +118,7 @@ public sealed class AppSettings
 
     public void Save()
     {
+        if (DemoOnly) return;
         Directory.CreateDirectory(Path.GetDirectoryName(FilePath)!);
         var tmp = FilePath + ".tmp";
         File.WriteAllText(tmp, JsonSerializer.Serialize(this, Json));

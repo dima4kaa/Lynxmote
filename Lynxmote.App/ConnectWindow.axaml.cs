@@ -20,6 +20,7 @@ public partial class ConnectWindow : Window
     public ConnectWindow(ServerEntry entry) : this()
     {
         (NameBox.Text, UrlBox.Text, TokenIdBox.Text, _sshUser) = (entry.Name, entry.Url, entry.TokenId, entry.SshUser);
+        SkipAgentBox.IsChecked = entry.SkipGuestAgent;
         StatusText.Text = L.F("Вставьте секрет токена для «{0}» или нажмите «Отмена», чтобы пропустить", entry.Name);
         Opened += (_, _) => SecretBox.Focus();
     }
@@ -56,6 +57,7 @@ public partial class ConnectWindow : Window
             TokenId = tokenId,
             PinnedCert = TrustBox.IsChecked == true ? _seenCert : null,
             SshUser = _sshUser,
+            SkipGuestAgent = SkipAgentBox.IsChecked == true,
         };
 
         ConnectButton.IsEnabled = false;

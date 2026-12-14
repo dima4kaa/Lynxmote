@@ -23,6 +23,10 @@ public partial class ResourceRow(string key, string sourceKey, string localId) :
     [ObservableProperty] private bool _isFilterActive; // nodes only: the table shows just this node's guests
     [ObservableProperty] private string _addressText = "…"; // IP for the inspector, loaded on first selection
     public string? Address { get; set; }
+    public bool LoadingAddress { get; set; }
+    [ObservableProperty] private bool _agentless;
+    [ObservableProperty] private string _accessText = "";
+    [ObservableProperty] private string _addressLabel = L.T("IP-адрес");
 
     [ObservableProperty] private string _name = "";
     [ObservableProperty] private string _kindText = "";
@@ -35,10 +39,14 @@ public partial class ResourceRow(string key, string sourceKey, string localId) :
     [ObservableProperty] private Health _health = Health.Unknown;
     [ObservableProperty] private string _section = "";
 
-    [ObservableProperty] private double _cpu; // percent
-    [ObservableProperty] private double _memPct;
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(CpuText))] private double? _cpu; // percent
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(MemPctText))] private double? _memPct;
+    [ObservableProperty] private string _cpuSource = "";
+    [ObservableProperty] private string _memSource = "";
+    public string CpuText => FormatPercent(Cpu);
+    public string MemPctText => FormatPercent(MemPct);
     [ObservableProperty] private string _memText = "";
-    [ObservableProperty] private double _diskPct;
+    [ObservableProperty] private double? _diskPct;
     [ObservableProperty] private string _diskText = "";
     [ObservableProperty] private string _diskPctText = "";
     [ObservableProperty] private double? _temp;
@@ -87,46 +95,66 @@ public partial class ResourceRow(string key, string sourceKey, string localId) :
 
     public void Update(ResourceSnapshot s, Thresholds t)
     {
+        if (Agentless != s.Agentless || Running != s.Running || Node != s.Node)
+        {
+            Address = null;
+            AddressText = s.Running ? "…" : "—";
+        }
         Name = s.Name;
         Node = s.Node;
         Running = s.Running;
         Stale = false;
         NeedsLogin = s.NeedsLogin;
+        Agentless = s.Agentless;
+        if (Agentless || s.GuestIps is not null)
+        {
+            Address = s.GuestIps ?? s.SuggestedAddress;
+            AddressText = Address ?? L.T("неизвестен");
+        }
+        AddressLabel = Agentless && s.GuestIps is null ? L.T("Адрес для SSH") : L.T("IP-адрес");
+        AccessText = Agentless ? L.T(s.GuestSshOnline ? "Без агента · Proxmox и SSH" : "Без агента · данные Proxmox") : "";
         IsNode = s.Kind == ResourceKind.Node;
         KindText = s.Kind switch { ResourceKind.Node => L.T("Нода"), ResourceKind.Vm => "VM", _ => "LXC" };
         StatusText = L.T(s.Running ? "Работает" : "Остановлен");
         CanStart = !IsNode && !s.Running;
         CanStop = !IsNode && s.Running;
 
-        Cpu = Math.Round(s.Cpu * 100, 1);
-        MemPct = Pct(s.MemUsed, s.MemTotal);
-        MemText = L.F("{0} / {1} ГБ", Gb(s.MemUsed), Gb(s.MemTotal));
+        Cpu = s.Running ? s.Cpu * 100 : null;
+        MemPct = s.Running ? Pct(s.MemUsed, s.MemTotal) : null;
+        var fallback = SourceKey == "demo" ? L.T("демо-режим") : "Proxmox VE";
+        CpuSource = Cpu is null ? L.T("Нет данных") : s.CpuFromSsh ? "Linux · SSH · /proc/stat" : fallback;
+        MemSource = MemPct is null ? L.T("Нет данных") : s.MemoryFromSsh ? "Linux · SSH · MemTotal − MemAvailable" : fallback;
+        MemText = MemPct is null ? "—" : Usage(s.MemUsed, s.MemTotal);
         DiskPct = Pct(s.DiskUsed, s.DiskTotal);
         // No total means nobody knows (a VM without qemu-guest-agent), which is not the same as empty.
-        DiskText = s.DiskTotal > 0 ? L.F("{0} / {1} ГБ", Gb(s.DiskUsed), Gb(s.DiskTotal)) : s.Note ?? "—";
-        DiskPctText = s.DiskTotal > 0 ? $"{DiskPct:0}%" : "—";
+        DiskText = s.DiskTotal > 0 ? Usage(s.DiskUsed, s.DiskTotal) : s.Note ?? "—";
+        DiskPctText = FormatPercent(DiskPct);
         Temp = s.TempC;
         // A real node's temperature, traffic and connections all come over SSH, so one note explains them.
         var sshNote = IsNode ? s.Note : null;
         TempText = s.TempC is { } c ? $"{c:0} °C" : sshNote ?? "—";
-        NetTotal = s.NetIn + s.NetOut;
-        NetText = !s.Running ? "—" : s.Connections is null && sshNote is { } note ? note : $"↓ {Rate(s.NetIn)}  ↑ {Rate(s.NetOut)}";
+        NetTotal = (s.NetIn + s.NetOut) ?? 0;
+        NetText = !s.Running ? "—" : s.NetIn is { } rx && s.NetOut is { } tx
+            ? $"↓ {Rate(rx)}  ↑ {Rate(tx)}" : s.NeedsLogin ? sshNote ?? "—" : "—";
         Connections = s.Connections;
         ConnectionsText = s.Connections?.ToString() ?? sshNote ?? "—";
         Uptime = s.Uptime;
         UptimeText = s.Running ? FormatUptime(s.Uptime) : "—";
         Health = !s.Running ? Health.Off
             : Cpu >= t.CpuPct || DiskPct >= t.DiskPct || s.TempC >= t.TempC ? Health.Danger
-            : Health.Ok;
+            : Cpu is null && MemPct is null ? Health.Unknown : Health.Ok;
         HasProblem = Health != Health.Ok;
 
-        CpuHistory = Append(CpuHistory, Cpu);
+        if (Cpu is { } cpu) CpuHistory = Append(CpuHistory, cpu);
         CpuRecent = CpuHistory[Math.Max(0, CpuHistory.Length - RecentLength)..];
-        MemHistory = Append(MemHistory, MemPct);
+        if (MemPct is { } ram) MemHistory = Append(MemHistory, ram);
         if (s.TempC is { } temp) TempHistory = Append(TempHistory, temp);
-        NetInHistory = Append(NetInHistory, s.NetIn);
-        NetOutHistory = Append(NetOutHistory, s.NetOut);
-        NetScale = Math.Max(1, Math.Max(NetInHistory.Max(), NetOutHistory.Max()));
+        if (s.NetIn is { } incoming && s.NetOut is { } outgoing)
+        {
+            NetInHistory = Append(NetInHistory, incoming);
+            NetOutHistory = Append(NetOutHistory, outgoing);
+            NetScale = Math.Max(1, Math.Max(NetInHistory.Max(), NetOutHistory.Max()));
+        }
 
         var done = _pending switch
         {
@@ -145,18 +173,30 @@ public partial class ResourceRow(string key, string sourceKey, string localId) :
         Stale = true;
         StatusText = L.T("Нет данных");
         Health = Health.Unknown;
+        HasProblem = true;
     }
 
     static double[] Append(double[] history, double value) =>
         history.Length < HistoryLength ? [.. history, value] : [.. history.AsSpan(1), value];
 
-    static double Pct(long used, long total) => total == 0 ? 0 : Math.Round(100.0 * used / total, 1);
+    static double? Pct(long used, long total) => total <= 0 ? null : 100.0 * used / total;
 
-    static string Gb(long bytes) => (bytes / (double)(1L << 30)).ToString("0.#");
+    public static string FormatPercent(double? pct) => pct is null ? "—" : pct is > 0 and < 0.1 ? $"<{0.1:0.0}%" : $"{pct:0.#}%";
 
-    static string Rate(long bytesPerSec) => bytesPerSec >= 1 << 20
-        ? L.F("{0:0.0} МБ/с", bytesPerSec / (double)(1 << 20))
-        : L.F("{0:0} КБ/с", bytesPerSec / 1024.0);
+    static string Usage(long used, long total)
+    {
+        var (unit, format) = total >= 1L << 30 ? (1L << 30, "{0} / {1} ГиБ")
+            : total >= 1L << 20 ? (1L << 20, "{0} / {1} МиБ") : (1024L, "{0} / {1} КиБ");
+        string Amount(long bytes) => bytes > 0 && bytes < unit * 0.01 ? $"<{0.01:0.00}" : (bytes / (double)unit).ToString("0.##");
+        return L.F(format, Amount(used), Amount(total));
+    }
+
+    static string Rate(long bytesPerSec) => bytesPerSec switch
+    {
+        >= 1 << 20 => L.F("{0:0.#} МиБ/с", bytesPerSec / (double)(1 << 20)),
+        >= 1024 => L.F("{0:0.#} КиБ/с", bytesPerSec / 1024.0),
+        _ => L.F("{0} Б/с", bytesPerSec),
+    };
 
     static string FormatUptime(TimeSpan u) =>
         u.TotalDays >= 1 ? L.F("{0} д {1} ч", (int)u.TotalDays, u.Hours)

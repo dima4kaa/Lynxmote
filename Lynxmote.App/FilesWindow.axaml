@@ -10,11 +10,13 @@
   <DockPanel Margin="{Binding $parent[Window].OffScreenMargin}">
     <Border x:Name="TitleBar" DockPanel.Dock="Top" Height="40" Background="Transparent">
       <StackPanel Orientation="Horizontal" Spacing="8" Margin="16,0" VerticalAlignment="Center">
-        <Image Source="/Assets/app.ico" Width="16" Height="16" />
+        <Image Source="/Assets/app.ico" Width="16" Height="16" RenderOptions.BitmapInterpolationMode="HighQuality" />
         <TextBlock x:Name="TitleText" Classes="muted" FontSize="12" VerticalAlignment="Center" />
       </StackPanel>
     </Border>
     <TextBlock x:Name="StatusText" DockPanel.Dock="Top" Classes="muted" FontSize="12" TextWrapping="Wrap" Margin="24,4,24,8" />
+    <Button x:Name="LoginButton" DockPanel.Dock="Top" Classes="accent" IsVisible="False" Margin="24,6,24,8"
+            Content="{app:T 'Вход по SSH…'}" Padding="12,6" />
 
     <!-- Read-only: folders open on the arrow or a double click, nothing can be changed from here. -->
     <TreeView x:Name="Tree" Margin="12,0,12,12">

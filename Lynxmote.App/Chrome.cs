@@ -10,6 +10,17 @@ namespace Lynxmote.App;
 /// <summary>Replaces the Windows title bar with the app's own, as on the main window.</summary>
 public static class Chrome
 {
+    // Show() after a trip to the tray raises Opened again. Keep the existing SSH session and file tree.
+    public static void OnFirstOpen(this Window window, Func<Task> initialize)
+    {
+        async void Opened(object? sender, EventArgs e)
+        {
+            window.Opened -= Opened;
+            await initialize();
+        }
+        window.Opened += Opened;
+    }
+
     /// <param name="dragArea">Where the window can be grabbed; clicks handled by controls inside it don't drag.</param>
     /// <param name="captionButtons">Keep minimize/maximize/close; dialogs drop them and close with their own buttons or Esc.</param>
     public static void UseOwnTitleBar(this Window w, Control dragArea, bool captionButtons)

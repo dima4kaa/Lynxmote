@@ -19,7 +19,7 @@ public interface ITerminal : IDisposable
     Task<CommandResult> RunAsync(string command, CancellationToken ct);
 }
 
-public enum TerminalTarget { Node, Container, Vm }
+public enum TerminalTarget { Node, Container, Vm, DirectWindows }
 
 public static class Shell
 {
@@ -29,7 +29,7 @@ public static class Shell
 
     public static bool UsesSudo(string command) => Regex.IsMatch(command, @"\bsudo\b");
 
-    /// <summary>The name of a full-screen program (nano, htop…), which needs a real terminal this window is not; else null.</summary>
+    /// <summary>Full-screen programs require a PTY instead of the single-command mode.</summary>
     public static string? FullScreen(string command) =>
         Regex.Match(command, @"^(sudo\s+)?(nano|vi|vim|htop|mc|tmux|screen|watch)\b") is { Success: true } m ? m.Groups[2].Value : null;
 
@@ -38,6 +38,7 @@ public static class Shell
     /// <param name="sudoPassword">The caller writes the user's password to stdin, for sudo to check once.</param>
     public static string Compose(string command, string cwd, TerminalTarget target, int vmid, bool root = true, bool sudoPassword = false)
     {
+        if (target == TerminalTarget.DirectWindows) return command;
         var inner = cwd == "~" ? command : $"cd {Quote(cwd)} && {command}";
         // root needs no sudo, and a Proxmox node or a bare container doesn't even have it installed.
         if (root && UsesSudo(command)) inner = "command -v sudo >/dev/null || sudo() { \"$@\"; }; " + inner;
@@ -58,7 +59,6 @@ public static class Shell
     /// What a login shell prints before the first prompt (Ubuntu's welcome, Debian's notice). Commands here run
     /// without a login shell, so the server never sends it by itself: read the files it is made of.
     /// </summary>
-    // shortcut: no "Last login" line and nothing printed by profile scripts; open a real shell (CreateShellStream) once if that is missed.
     public const string Greeting = "cat /run/motd.dynamic /etc/motd 2>/dev/null";
 
     /// <summary>Lists a folder for the file tree: one name per line, folders end with "/", links are followed.</summary>
@@ -109,20 +109,33 @@ public sealed class SshTerminal : ITerminal
     readonly string _user, _label;
     readonly string? _password; // for sudo, which can't ask without a real terminal
     readonly TerminalTarget _target;
+    readonly Func<bool>? _agentAllowed;
     readonly int _vmid;
     string _cwd = "~";
 
-    SshTerminal(SshClient ssh, string user, string? password, string label, TerminalTarget target, int vmid) =>
-        (_ssh, _user, _password, _label, _target, _vmid) = (ssh, user, password, label, target, vmid);
+    SshTerminal(SshClient ssh, string user, string? password, string label, TerminalTarget target, int vmid, Func<bool>? agentAllowed) =>
+        (_ssh, _user, _password, _label, _target, _vmid, _agentAllowed) = (ssh, user, password, label, target, vmid, agentAllowed);
 
-    public string Prompt => $"{_user}@{_label}:{_cwd}{(_user == "root" ? "#" : "$")}";
+    static string AgentDisabled => L.T("Режим без агента включён. Откройте окно заново и войдите по SSH в саму VM.");
+
+    public bool IsWindows => _target == TerminalTarget.DirectWindows;
+    public string Prompt => IsWindows ? $"{_user}@{_label}>" : $"{_user}@{_label}:{_cwd}{(_user == "root" ? "#" : "$")}";
+
+    /// <summary>A PTY must connect directly to its target. A shell on a VM's parent node would control the wrong machine.</summary>
+    public Task<InteractiveShell> OpenShellAsync(TerminalSize size, CancellationToken ct)
+    {
+        if (_target is not (TerminalTarget.Node or TerminalTarget.DirectWindows)) throw new InvalidOperationException("Interactive SSH requires a direct connection.");
+        _ssh.KeepAliveInterval = TimeSpan.FromSeconds(30);
+        return Task.Run(() => new InteractiveShell(_ssh, size), ct);
+    }
 
     /// <param name="password">Empty or null: only this Windows user's SSH key is tried.</param>
     /// <param name="pinnedHostKey">SHA-256 fingerprint the user confirmed for this host; null on first contact.</param>
     public static async Task<SshConnectResult> ConnectAsync(
         string host, string user, string? password, string? pinnedHostKey,
-        string label, TerminalTarget target, int vmid, CancellationToken ct)
+        string label, TerminalTarget target, int vmid, CancellationToken ct, Func<bool>? agentAllowed = null)
     {
+        if (target == TerminalTarget.Vm && agentAllowed?.Invoke() == false) return new(null, Error: AgentDisabled);
         SshClient client;
         try
         {
@@ -143,7 +156,7 @@ public sealed class SshTerminal : ITerminal
         try
         {
             await client.ConnectAsync(ct);
-            return new(new SshTerminal(client, user, password, label, target, vmid));
+            return new(new SshTerminal(client, user, password, label, target, vmid, agentAllowed));
         }
         catch (Exception e)
         {
@@ -154,20 +167,33 @@ public sealed class SshTerminal : ITerminal
         }
     }
 
-    public async Task<CommandResult> RunAsync(string command, CancellationToken ct)
+    public Task<CommandResult> RunAsync(string command, CancellationToken ct) => ExecuteAsync(command, null, ct);
+
+    /// <summary>A folder name is data sent to ReadLine, never part of a PowerShell command.</summary>
+    public Task<CommandResult> ListWindowsAsync(string path, CancellationToken ct)
     {
+        if (!IsWindows) throw new InvalidOperationException();
+        return path == "/" ? ExecuteAsync(WindowsGuest.ListDrives, null, ct)
+            : ExecuteAsync(WindowsGuest.ListFolder, path.Trim('/').Replace('/', '\\') + "\\", ct);
+    }
+
+    async Task<CommandResult> ExecuteAsync(string command, string? input, CancellationToken ct)
+    {
+        // A terminal or a file tree can outlive a change of mode in the main window.
+        if (_target == TerminalTarget.Vm && _agentAllowed?.Invoke() == false)
+            throw new InvalidOperationException(AgentDisabled);
         var sw = Stopwatch.StartNew();
-        var isCd = Shell.IsCd(command);
+        var isCd = !IsWindows && Shell.IsCd(command);
         var root = _user == "root";
         var sudo = !root && _target == TerminalTarget.Node && !string.IsNullOrEmpty(_password) && Shell.UsesSudo(command);
         // Inside a guest pct/qm make everyone root (and need root on the node themselves).
         using var cmd = _ssh.CreateCommand(Shell.Compose(isCd ? command + " && pwd" : command, _cwd, _target, _vmid,
             root || _target != TerminalTarget.Node, sudo));
         var run = cmd.ExecuteAsync(ct);
-        if (sudo)
+        if (sudo || input is not null)
         {
             using var stdin = cmd.CreateInputStream();
-            stdin.Write(Encoding.UTF8.GetBytes(_password + "\n"));
+            stdin.Write(Encoding.UTF8.GetBytes((sudo ? _password : input) + "\n"));
         }
         await run;
         var output = cmd.Result;
@@ -186,7 +212,7 @@ public sealed class SshTerminal : ITerminal
 }
 
 /// <summary>Pretend shell for the demo cluster, answers a handful of common admin commands.</summary>
-public sealed class DemoTerminal(string host) : ITerminal
+public sealed class DemoTerminal(string host, Func<string, string?>? reading = null) : ITerminal
 {
     // What the folder tree shows in the demo; folders missing here are empty.
     static readonly Dictionary<string, string> Folders = new()
@@ -212,6 +238,7 @@ public sealed class DemoTerminal(string host) : ITerminal
         var sw = Stopwatch.StartNew();
         await Task.Delay(120 + Random.Shared.Next(200), ct); // feels like a network round trip
         var parts = command.Split(' ', 2, StringSplitOptions.RemoveEmptyEntries);
+        if (reading?.Invoke(parts[0]) is { } live) return new(live, 0, sw.Elapsed);
         var arg = parts.Length > 1 ? parts[1].Trim() : "";
         var (output, code) = parts[0] switch
         {

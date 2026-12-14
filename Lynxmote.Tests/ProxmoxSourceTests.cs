@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Net;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
@@ -39,6 +40,7 @@ sealed class FakeProxmox : IAsyncDisposable
     public string Url { get; }
     /// <summary>POSTs the server got, as "node/type/vmid/action[?snapname]".</summary>
     public IReadOnlyList<string> Received { get; }
+    public ConcurrentQueue<string> Requests { get; private init; } = new();
 
     FakeProxmox(WebApplication app, X509Certificate2 cert, string url, List<string> received) =>
         (_app, Cert, Url, Received) = (app, cert, url, received);
@@ -54,7 +56,8 @@ sealed class FakeProxmox : IAsyncDisposable
         """;
 
     /// <param name="agent">Whether VM 100 runs qemu-guest-agent; without it Proxmox answers 500.</param>
-    public static async Task<FakeProxmox> StartAsync(bool rights = true, bool agent = true, string ostype = "l26")
+    public static async Task<FakeProxmox> StartAsync(bool rights = true, bool agent = true, string ostype = "l26",
+        string ipconfig = "ip=dhcp", bool allowConfig = true)
     {
         using var key = RSA.Create(2048);
         var req = new CertificateRequest("CN=pve", key, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
@@ -66,9 +69,11 @@ sealed class FakeProxmox : IAsyncDisposable
         builder.WebHost.ConfigureKestrel(k => k.Listen(IPAddress.Loopback, 0, l => l.UseHttps(cert)));
         var app = builder.Build();
         var posts = new List<string>();
+        var requests = new ConcurrentQueue<string>();
 
         app.Use(async (ctx, next) =>
         {
+            requests.Enqueue(ctx.Request.Path.ToString());
             if (ctx.Request.Headers.Authorization != $"PVEAPIToken={TokenId}={Secret}")
             {
                 ctx.Response.StatusCode = 401;
@@ -80,8 +85,9 @@ sealed class FakeProxmox : IAsyncDisposable
         app.MapGet("/api2/json/nodes/pve/qemu/100/agent/get-fsinfo", () => agent
             ? Results.Text(FsInfo, "application/json")
             : Results.Problem("No QEMU guest agent configured", statusCode: 500));
-        app.MapGet("/api2/json/nodes/pve/qemu/100/config", () => Results.Text(
-            """{"data":{"ostype":"OS","net0":"virtio=BC:24:11:AA:BB:CC,bridge=vmbr0"}}""".Replace("OS", ostype), "application/json"));
+        app.MapGet("/api2/json/nodes/pve/qemu/100/config", () => allowConfig
+            ? Results.Json(new { data = new { ostype, net0 = "virtio=BC:24:11:AA:BB:CC,bridge=vmbr0", ipconfig0 = ipconfig } })
+            : Results.StatusCode(403));
         app.MapGet("/api2/json/nodes/pve/qemu/100/agent/network-get-interfaces", () => agent
             ? Results.Text(
                 """{"data":{"result":[{"name":"lo","ip-addresses":[{"ip-address":"127.0.0.1","ip-address-type":"ipv4"}]},{"name":"ens18","ip-addresses":[{"ip-address":"10.0.0.20","ip-address-type":"ipv4","prefix":24},{"ip-address":"fe80::1","ip-address-type":"ipv6"}]}]}}""", "application/json")
@@ -99,7 +105,7 @@ sealed class FakeProxmox : IAsyncDisposable
 
         await app.StartAsync();
         var url = app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.First();
-        return new FakeProxmox(app, cert, url, posts);
+        return new FakeProxmox(app, cert, url, posts) { Requests = requests };
     }
 
     public ServerConfig Config(bool pinned) => new()
@@ -206,11 +212,9 @@ public class ProxmoxSourceTests
     {
         await using var pve = await FakeProxmox.StartAsync(agent: false, ostype: "win11");
         using var source = new ProxmoxSource(pve.Config(pinned: true), FakeProxmox.Secret);
-        var vm = await PollUntil(source, "qemu/100", s => s.Note is not null);
-        await Task.Delay(100);
-        vm = (await source.FetchAsync(default)).Single(s => s.Id == "qemu/100");
+        var vm = await PollUntil(source, "qemu/100", s => s.Note == "Windows · SSH или агент");
         Assert.False(vm.NeedsLogin);
-        Assert.Equal("нужен qemu-guest-agent", vm.Note);
+        Assert.Equal("Windows · SSH или агент", vm.Note);
     }
 
     [Fact]

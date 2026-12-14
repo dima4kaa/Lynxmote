@@ -15,9 +15,15 @@ public partial class SettingsWindow : Window
         this.UseOwnTitleBar(this, captionButtons: false);
     }
 
-    public SettingsWindow(MainViewModel vm) : this()
+    public SettingsWindow(MainViewModel vm, bool trayAvailable = true) : this()
     {
         _vm = vm;
+        CloseToTrayBox.IsChecked = vm.CloseToTray;
+        NotificationsBox.IsChecked = vm.DesktopNotifications;
+        CloseToTrayBox.IsEnabled = NotificationsBox.IsEnabled = trayAvailable;
+        TrayHint.Text = L.T(trayAvailable
+            ? "Для завершения работы выберите «Выход» в меню значка."
+            : "Значок в трее недоступен. Закрытие окна завершит работу приложения.");
         LanguageBox.SelectedIndex = vm.Language == "en" ? 1 : 0;
         var t = vm.GlobalThresholds;
         (CpuBox.Value, TempBox.Value, DiskBox.Value) = ((decimal)t.CpuPct, (decimal)t.TempC, (decimal)t.DiskPct);
@@ -36,7 +42,7 @@ public partial class SettingsWindow : Window
 
     void Restart_Click(object? sender, RoutedEventArgs e)
     {
-        System.Diagnostics.Process.Start(Environment.ProcessPath!);
+        Program.RestartRequested = true;
         (Avalonia.Application.Current?.ApplicationLifetime as Avalonia.Controls.ApplicationLifetimes.IClassicDesktopStyleApplicationLifetime)?.Shutdown();
     }
 
@@ -95,7 +101,8 @@ public partial class SettingsWindow : Window
 
     void Save_Click(object? sender, RoutedEventArgs e)
     {
-        _vm?.SetGlobalThresholds(Read(CpuBox, TempBox, DiskBox));
+        _vm?.SavePreferences(Read(CpuBox, TempBox, DiskBox),
+            CloseToTrayBox.IsChecked == true, NotificationsBox.IsChecked == true);
         Close();
     }
 

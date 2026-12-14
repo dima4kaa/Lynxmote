@@ -10,7 +10,7 @@
     <TextBlock Text="{app:T 'Вход по SSH'}" FontSize="18" FontWeight="SemiBold" />
     <TextBlock x:Name="Hint" Classes="muted" FontSize="12" TextWrapping="Wrap" />
 
-    <TextBox x:Name="AddressBox" IsVisible="False" Watermark="{app:T 'Адрес VM, например 192.168.1.50'}" />
+    <TextBox x:Name="AddressBox" IsVisible="False" Watermark="{app:T 'Адрес VM или адрес:порт'}" />
     <TextBox x:Name="UserBox" Text="root" Watermark="{app:T 'Пользователь'}" />
     <TextBox x:Name="PasswordBox" PasswordChar="•" Watermark="{app:T 'Пароль'}" />
     <TextBlock Classes="muted" FontSize="11" TextWrapping="Wrap"

@@ -10,6 +10,14 @@ namespace Lynxmote.App;
 /// </summary>
 public partial class LoginWindow : Window
 {
+    public static bool Available(ResourceRow row, MainViewModel vm) =>
+        vm.SourceOf(row) is ProxmoxSource && (row.IsNode || row.LocalId.StartsWith("qemu/"));
+
+    public static Task<bool> ShowForAsync(Window owner, ResourceRow row, MainViewModel vm) =>
+        Available(row, vm) && vm.SourceOf(row) is ProxmoxSource source && vm.ConfigOf(row) is { } config
+            ? new LoginWindow(row, vm, source, config).ShowDialog<bool>(owner)
+            : Task.FromResult(false);
+
     readonly ResourceRow? _row;
     readonly MainViewModel? _vm;
     readonly ProxmoxSource? _source;
@@ -35,9 +43,9 @@ public partial class LoginWindow : Window
         {
             var saved = cfg.GuestLogins.GetValueOrDefault(row.LocalId);
             AddressBox.IsVisible = true;
-            AddressBox.Text = saved?.Host ?? source.GuessAddress(row.LocalId);
+            AddressBox.Text = saved?.Host ?? row.Address?.Split(',')[0].Trim() ?? source.GuessAddress(row.LocalId);
             UserBox.Text = saved?.User ?? "root";
-            Hint.Text = L.F("В {0} нет qemu-guest-agent. Войти нужно один раз: дальше приложение само читает её диск и адрес по SSH.", row.Name);
+            Hint.Text = L.F("Прямой вход в {0}. Проверьте адрес и укажите учётную запись самой VM. По умолчанию используется порт 22.", row.Name);
         }
         // The node's password is never offered to another machine, so the box starts empty.
         Opened += (_, _) => (AddressBox.IsVisible && string.IsNullOrEmpty(AddressBox.Text) ? AddressBox : PasswordBox).Focus();
@@ -47,7 +55,7 @@ public partial class LoginWindow : Window
 
     async void Connect_Click(object? sender, RoutedEventArgs e)
     {
-        if (_row is null || _vm is null || _source is null || _cfg is null) return;
+        if (_row is null || _vm is null || _source is null || _cfg is null || !ConnectButton.IsEnabled) return;
         var user = UserBox.Text?.Trim() ?? "";
         var password = PasswordBox.Text ?? "";
 
@@ -60,20 +68,26 @@ public partial class LoginWindow : Window
             _seenHostKey = null; // a fingerprint belongs to the address it came from
             HostKeyPanel.IsVisible = false;
         }
-        if (TrustBox.IsChecked == true && _seenHostKey is not null) _cfg.SshHostKeys[host] = _seenHostKey;
+        var trusted = TrustBox.IsChecked == true && _seenHostKey is not null ? _seenHostKey : _cfg.SshHostKeys.GetValueOrDefault(host);
 
-        var result = await SshTerminal.ConnectAsync(host, user, password, _cfg.SshHostKeys.GetValueOrDefault(host),
+        var result = await SshTerminal.ConnectAsync(host, user, password, trusted,
             host, TerminalTarget.Node, 0, default);
         ConnectButton.IsEnabled = true;
+        if (!IsVisible)
+        {
+            result.Terminal?.Dispose();
+            return;
+        }
 
         if (result.Terminal is { } terminal)
         {
             terminal.Dispose();
+            _cfg.SshHostKeys[host] = trusted!;
             if (_row.IsNode) (_cfg.SshUser, _cfg.ProtectedSshPassword) = (user, Secrets.ProtectPassword(password));
             else _cfg.GuestLogins[_row.LocalId] = new(host, user, Secrets.ProtectPassword(password));
             _vm.SaveSettings();
             _source.Relogin(_row.LocalId);
-            Close();
+            Close(true);
         }
         else if (result.UnknownHostKey is { } key)
         {

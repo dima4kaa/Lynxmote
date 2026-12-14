@@ -7,11 +7,12 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <AvaloniaUseCompiledBindingsByDefault>true</AvaloniaUseCompiledBindingsByDefault>
     <ApplicationIcon>Assets\app.ico</ApplicationIcon>
-    <Version>1.9.0</Version>
+    <Version>1.10.0</Version>
   </PropertyGroup>
 
   <ItemGroup>
     <AvaloniaResource Include="Assets\**" />
+    <InternalsVisibleTo Include="Lynxmote.Tests" />
   </ItemGroup>
 
   <ItemGroup>
@@ -21,6 +22,9 @@
     <PackageReference Include="Avalonia.Fonts.Inter" Version="11.3.22" />
     <PackageReference Include="Avalonia.Controls.DataGrid" Version="11.3.13" />
     <PackageReference Include="CommunityToolkit.Mvvm" Version="8.3.2" />
+    <PackageReference Include="XTerm.NET" Version="3.0.3" GeneratePathProperty="true" />
+    <EmbeddedResource Include="$(PkgXTerm_NET)\LICENSE" LogicalName="XTerm.NET.LICENSE.txt" />
+    <EmbeddedResource Include="$(PkgXTerm_NET)\THIRD-PARTY-NOTICES.txt" LogicalName="XTerm.NET.THIRD-PARTY-NOTICES.txt" />
   </ItemGroup>
 
   <ItemGroup>

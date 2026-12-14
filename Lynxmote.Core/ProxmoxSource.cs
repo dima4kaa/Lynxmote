@@ -16,10 +16,9 @@ public sealed class ProxmoxSource : IResourceSource, IDisposable
 {
     readonly HttpClient _http;
     readonly ServerConfig _cfg;
-    readonly Dictionary<string, (long In, long Out, DateTime At, long RateIn, long RateOut)> _counters = [];
+    readonly Dictionary<string, TrafficMeter> _counters = [];
     readonly Dictionary<string, string> _nodeOf = [];
     readonly Dictionary<string, SshProbe<NodeReading>> _sensors = [];
-    readonly Dictionary<string, SshProbe<GuestReading>> _guests = [];
     readonly Dictionary<string, GuestDisk> _disks = [];
     string? _seenCert, _shape;
 
@@ -48,6 +47,37 @@ public sealed class ProxmoxSource : IResourceSource, IDisposable
 
     public string Key { get; }
     public string Title { get; }
+    public bool SkipGuestAgent
+    {
+        get => _cfg.SkipGuestAgent;
+        set
+        {
+            if (_cfg.SkipGuestAgent == value) return;
+            _cfg.SkipGuestAgent = value;
+            // In-flight requests can only update their detached entries, never the new mode.
+            foreach (var disk in _disks.Values) disk.Guest?.Dispose();
+            _disks.Clear();
+        }
+    }
+
+    /// <summary>Commands must use the guest's own credentials if the node cannot reach it via an agent.</summary>
+    public bool DirectGuest(string id) =>
+        _cfg.GuestLogins.ContainsKey(id) || id.StartsWith("qemu/") &&
+        (SkipGuestAgent || _disks.GetValueOrDefault(id) is { NoAgent: true });
+
+    public bool IsWindows(string id) => _disks.GetValueOrDefault(id) is { Windows: true };
+
+    /// <summary>An early click should use the first agent check already in progress, not race it via qm.</summary>
+    public async Task<bool> DirectGuestAsync(string id, string node, CancellationToken ct)
+    {
+        if (id.StartsWith("qemu/"))
+        {
+            var disk = DiskOf(id, node);
+            if (!disk.ConfigChecked && (disk.ReadAt is null || _cfg.GuestLogins.ContainsKey(id)))
+                await disk.Pending.WaitAsync(ct);
+        }
+        return DirectGuest(id);
+    }
     public TimeSpan Interval => TimeSpan.FromSeconds(2); // Proxmox itself refreshes these stats about every 10 s
 
     /// <summary>What is wrong with the server's answers right now, for the event log; null when all is fine.</summary>
@@ -99,7 +129,6 @@ public sealed class ProxmoxSource : IResourceSource, IDisposable
     public async Task<IReadOnlyList<ResourceSnapshot>> FetchAsync(CancellationToken ct)
     {
         using var doc = await GetAsync("cluster/resources", ct);
-        var now = DateTime.UtcNow;
         var list = new List<ResourceSnapshot>();
         var all = doc.RootElement.GetProperty("data").EnumerateArray().ToList();
         Problem = LacksRights(all.Where(r => Str(r, "type") == "node")) ? NoRights(_cfg.TokenId) : null;
@@ -120,76 +149,108 @@ public sealed class ProxmoxSource : IResourceSource, IDisposable
 
             var id = Str(r, "id");
             var node = Str(r, "node");
-            _nodeOf[id] = node;
             var running = Str(r, "status") is "running" or "online";
-            // Nodes have no netin/netout in /cluster/resources: their traffic is the NIC counters read over SSH.
+            if (!running || _nodeOf.TryGetValue(id, out var previousNode) && node != previousNode)
+                ForgetSamples(id);
+            _nodeOf[id] = node;
+            var uptime = TimeSpan.FromSeconds(Num(r, "uptime"));
             var sensors = k == ResourceKind.Node && running ? SensorsOf(node) : null;
             var reading = sensors?.Reading;
-            var (netIn, netOut) = reading is { RxBytes: { } rx, TxBytes: { } tx } ? Rates(id, rx, tx, sensors!.ReadAt)
-                : sensors is null ? Rates(id, (long)Num(r, "netin"), (long)Num(r, "netout"), now)
-                : (0, 0);
-            // Proxmox always reports disk 0 for a VM: only qemu-guest-agent knows how full its filesystems are.
-            var disk = k == ResourceKind.Vm ? DiskOf(id, node, running) : null;
-            // Without the agent a Linux VM is asked over SSH directly, once the user has saved a login for it.
-            var guest = disk is { NoAgent: true, Windows: false } && running ? GuestOf(id) : null;
-            if (guest?.Reading is { DiskTotal: > 0 } g) (disk!.Used, disk.Total) = (g.DiskUsed, g.DiskTotal);
-            var (mem, maxMem) = guest?.Reading is { MemTotal: > 0 } m ? (m.MemUsed, m.MemTotal) : ((long)Num(r, "mem"), (long)Num(r, "maxmem"));
+            var (netIn, netOut) = Traffic(id, r, running, uptime, sensors);
+            // /cluster/resources does not report filesystem usage inside QEMU guests.
+            var disk = k == ResourceKind.Vm && running ? DiskOf(id, node) : null;
+            // Do not guess the OS while the initial configuration read is still in flight.
+            var guest = disk is { ConfigChecked: true } && (_cfg.GuestLogins.ContainsKey(id)
+                || disk.NoAgent && (!disk.Windows || SkipGuestAgent)) ? GuestOf(disk, id) : null;
+            var sshDisk = disk is { Total: 0 } ? guest?.Reading : null;
+            // Stopped containers may return a configured capacity and a placeholder zero.
+            var (used, total) = !running ? (0L, 0L) : k == ResourceKind.Vm
+                ? (sshDisk?.DiskUsed ?? disk?.Used ?? 0, sshDisk?.DiskTotal ?? disk?.Total ?? 0)
+                : Usage(r, "disk", "maxdisk");
+            var load = reading?.Load ?? guest?.Reading?.Load;
+            var sshCpu = load?.Cpu?.FractionSince(sensors?.Previous?.Load.Cpu ?? guest?.Previous?.Load.Cpu);
+            var cpu = sshCpu ?? (running && Number(r, "cpu") is double c and >= 0 ? Math.Min(1, c) : (double?)null);
+            var (mem, maxMem) = load is { MemTotal: > 0 } m ? (m.MemUsed, m.MemTotal) : Usage(r, "mem", "maxmem");
             list.Add(new ResourceSnapshot(
                 id, k == ResourceKind.Node ? node : $"{Num(r, "vmid")} · {Str(r, "name")}", k, node,
-                running, Num(r, "cpu"),
-                mem, maxMem,
-                disk?.Used ?? (long)Num(r, "disk"), disk?.Total ?? (long)Num(r, "maxdisk"),
-                reading?.TempC, netIn, netOut, reading?.Connections, TimeSpan.FromSeconds(Num(r, "uptime")),
+                running, cpu, mem, maxMem, used, total,
+                reading?.TempC, netIn, netOut, reading?.Connections, uptime,
                 sensors is not null ? sensors.Note ?? (reading is { TempC: null } ? L.T("нет датчика") : null)
-                : guest is not null ? guest.Note : disk?.Note,
-                sensors?.NeedsLogin ?? guest?.NeedsLogin ?? false));
+                : guest is not null && disk is { NoAgent: true } ? guest.Note ?? (total == 0 ? L.T("Нет данных о дисках по SSH") : null) : disk?.Note,
+                sensors?.NeedsLogin ?? guest?.NeedsLogin ?? false,
+                sshCpu.HasValue, load?.MemTotal > 0, sensors?.ReadAt ?? guest?.ReadAt,
+                sshDisk is not null ? guest!.ReadAt : disk?.ReadAt, sshDisk?.Ips,
+                disk is { NoAgent: true }, disk is { NoAgent: true } ? GuestAddress(id) : null,
+                guest?.Reading is not null));
+        }
+        foreach (var id in _nodeOf.Keys.Except(list.Select(s => s.Id)).ToList())
+        {
+            ForgetSamples(id);
+            _nodeOf.Remove(id);
         }
         return list;
     }
 
-    sealed class GuestDisk
+    void ForgetSamples(string id)
     {
-        public long Used, Total; // 0 until the agent answered once; kept while the VM is off
-        public string? Note;
-        public DateTime Next;
-        public bool Busy;
-        public bool NoAgent, Windows; // what to do instead of asking the agent
-        public string[] Macs = [];
+        _counters.Remove(id);
+        if (_disks.Remove(id, out var disk)) disk.Guest?.Dispose();
+        if (id.StartsWith("node/") && _sensors.Remove(_nodeOf.GetValueOrDefault(id, ""), out var node)) node.Dispose();
     }
 
-    GuestDisk DiskOf(string id, string node, bool running)
+    sealed class GuestDisk
+    {
+        public long Used, Total;
+        public DateTime? ReadAt;
+        public string? Note;
+        public DateTime Next;
+        public Task Pending = Task.CompletedTask;
+        public bool NoAgent, Windows, ConfigChecked;
+        public SshProbe<GuestReading>? Guest;
+        public string[] Macs = [];
+        public string? ConfiguredIp;
+    }
+
+    GuestDisk DiskOf(string id, string node)
     {
         if (!_disks.TryGetValue(id, out var d)) _disks[id] = d = new();
-        if (running && !d.Busy && DateTime.UtcNow >= d.Next)
+        if (d.Pending.IsCompleted)
         {
-            d.Busy = true;
-            _ = ReadDiskAsync(d, id, node);
+            if (DateTime.UtcNow >= d.Next) d.Pending = ReadDiskAsync(d, id, node);
+            else if (!d.ConfigChecked && _cfg.GuestLogins.ContainsKey(id)) d.Pending = ReadConfigAsync(d, id, node);
         }
         return d;
     }
 
     async Task ReadDiskAsync(GuestDisk d, string id, string node)
     {
+        if (SkipGuestAgent)
+        {
+            d.NoAgent = true;
+            await ReadConfigAsync(d, id, node);
+            d.Next = DateTime.UtcNow.AddMinutes(5);
+            return;
+        }
         try
         {
             using var doc = await GetAsync($"nodes/{Uri.EscapeDataString(node)}/{id}/agent/get-fsinfo", default);
             (d.Used, d.Total) = GuestFsUsage(doc.RootElement.GetProperty("data").GetProperty("result"));
+            d.ReadAt = DateTime.UtcNow;
             d.Note = null;
             d.NoAgent = false;
             d.Next = DateTime.UtcNow.AddSeconds(30);
+            if (!d.ConfigChecked && _cfg.GuestLogins.ContainsKey(id)) await ReadConfigAsync(d, id, node);
         }
         catch (Exception e) when (e is ProxmoxException or HttpRequestException or TaskCanceledException
                                       or JsonException or KeyNotFoundException or InvalidOperationException)
         {
             if (d.Note is null) Log.Write(Title, $"disk of {id} from the guest agent: {e.Message}");
-            d.Note = L.T("нужен qemu-guest-agent");
+            d.Used = d.Total = 0;
+            d.ReadAt = null;
+            d.Note = "…";
             d.Next = DateTime.UtcNow.AddMinutes(1); // the user may install the agent meanwhile
-            if (!d.NoAgent) await ReadConfigAsync(d, id, node);
             d.NoAgent = true;
-        }
-        finally
-        {
-            d.Busy = false;
+            await ReadConfigAsync(d, id, node);
         }
     }
 
@@ -200,13 +261,25 @@ public sealed class ProxmoxSource : IResourceSource, IDisposable
         {
             using var doc = await GetAsync($"nodes/{Uri.EscapeDataString(node)}/{id}/config", default);
             var config = doc.RootElement.GetProperty("data");
-            d.Windows = Str(config, "ostype").StartsWith('w'); // win10, win11, w2k19…: no df there, only the agent helps
+            var windows = Str(config, "ostype").StartsWith('w'); // win10, win11, w2k19…
+            if (d.Windows != windows)
+            {
+                d.Guest?.Dispose();
+                d.Guest = null;
+                d.Windows = windows;
+            }
             d.Macs = MacsOf(config);
+            d.ConfiguredIp = ConfiguredIpOf(config);
         }
         catch (Exception e) when (e is ProxmoxException or HttpRequestException or TaskCanceledException
                                       or JsonException or KeyNotFoundException or InvalidOperationException)
         {
             Log.Write(Title, $"config of {id}: {e.Message}");
+        }
+        finally
+        {
+            d.ConfigChecked = true;
+            if (d.NoAgent && d.Windows) d.Note = L.T("Windows · SSH или агент");
         }
     }
 
@@ -218,28 +291,51 @@ public sealed class ProxmoxSource : IResourceSource, IDisposable
         .Select(m => m.Value.ToLowerInvariant())
         .ToArray();
 
-    SshProbe<GuestReading> GuestOf(string id)
+    /// <summary>Only a VM's own static IPv4 value, never a gateway, DNS server or DHCP placeholder.</summary>
+    public static string? ConfiguredIpOf(JsonElement config)
     {
-        if (!_guests.TryGetValue(id, out var probe))
-            _guests[id] = probe = new(_cfg, id, GuestProbe.Command, GuestProbe.Parse, _ => Task.FromResult(
-                _cfg.GuestLogins.TryGetValue(id, out var g) ? new SshTarget(g.Host, g.User, Secrets.Unprotect(g.ProtectedPassword)) : null));
-        probe.Poll();
-        return probe;
+        foreach (var p in config.EnumerateObject())
+        {
+            if (!Regex.IsMatch(p.Name, @"^ipconfig[0-9]+$") || p.Value.ValueKind != JsonValueKind.String) continue;
+            foreach (var part in p.Value.GetString()!.Split(',', StringSplitOptions.TrimEntries))
+            {
+                if (!part.StartsWith("ip=")) continue;
+                var value = part[3..].Split('/')[0];
+                if (IPAddress.TryParse(value, out var ip) && ip.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork
+                    && ip.ToString() == value && !IPAddress.IsLoopback(ip) && !ip.Equals(IPAddress.Any) && ip.GetAddressBytes()[0] < 224)
+                    return value;
+            }
+        }
+        return null;
+    }
+
+    SshProbe<GuestReading> GuestOf(GuestDisk disk, string id)
+    {
+        disk.Guest ??= new(_cfg, id, disk.Windows ? WindowsGuest.Command : GuestProbe.Command,
+            disk.Windows ? WindowsGuest.Parse : GuestProbe.Parse, _ => Task.FromResult(
+                _cfg.GuestLogins.TryGetValue(id, out var g) ? new SshTarget(g.Host, g.User, Secrets.Unprotect(g.ProtectedPassword)) : null),
+            intervalSeconds: disk.Windows ? 30 : 10);
+        disk.Guest.Poll();
+        return disk.Guest;
     }
 
     /// <summary>
     /// A VM's address as its node sees it: the neighbour entry of one of the VM's network cards.
     /// Null when the node has not talked to the VM lately or has no SSH login yet.
     /// </summary>
-    public string? GuessAddress(string id) =>
-        _disks.TryGetValue(id, out var d) && _nodeOf.TryGetValue(id, out var node) && _sensors.TryGetValue(node, out var s) && s.Reading is { } r
-            ? d.Macs.Select(m => r.Neighbors.GetValueOrDefault(m)).FirstOrDefault(ip => ip is not null)
-            : null;
+    public string? GuessAddress(string id)
+    {
+        if (!_disks.TryGetValue(id, out var d)) return null;
+        if (_nodeOf.TryGetValue(id, out var node) && _sensors.TryGetValue(node, out var s) && s.Reading is { } r
+            && d.Macs.Select(m => r.Neighbors.GetValueOrDefault(m)).FirstOrDefault(ip => ip is not null) is { } seen)
+            return seen;
+        return d.ConfiguredIp;
+    }
 
     /// <summary>The user has just saved an SSH login for this node or VM: read it now instead of waiting.</summary>
     public void Relogin(string id)
     {
-        if (_guests.TryGetValue(id, out var guest)) guest.Retry();
+        _disks.GetValueOrDefault(id)?.Guest?.Retry();
         if (id.StartsWith("node/")) foreach (var s in _sensors.Values) s.Retry(); // one login serves every node of a server
     }
 
@@ -250,9 +346,10 @@ public sealed class ProxmoxSource : IResourceSource, IDisposable
         long used = 0, total = 0;
         foreach (var fs in fsinfo.EnumerateArray())
         {
-            if (!fs.TryGetProperty("total-bytes", out var t) || t.ValueKind != JsonValueKind.Number || !seen.Add(Str(fs, "name") is { Length: > 0 } n ? n : Str(fs, "mountpoint"))) continue;
-            total += t.GetInt64();
-            used += (long)Num(fs, "used-bytes");
+            var (u, t) = Usage(fs, "used-bytes", "total-bytes");
+            if (t == 0 || !seen.Add(Str(fs, "name") is { Length: > 0 } n ? n : Str(fs, "mountpoint"))) continue;
+            total += t;
+            used += u;
         }
         return (used, total);
     }
@@ -321,7 +418,13 @@ public sealed class ProxmoxSource : IResourceSource, IDisposable
                     .Where(i => Str(i, "name") != "lo")
                     .Select(i => Str(i, "inet").Split('/')[0]));
             }
-            // Proxmox learns a VM's addresses only from qemu-guest-agent.
+            // When the agent is unavailable, wait for the pending configuration read, not another agent request.
+            if (SkipGuestAgent || _disks.ContainsKey(id))
+            {
+                var d = DiskOf(id, node);
+                if (d.ReadAt is null) await d.Pending.WaitAsync(ct);
+                if (SkipGuestAgent || d.NoAgent) return GuestAddress(id);
+            }
             using var agent = await GetAsync(path + "/agent/network-get-interfaces", ct);
             return JoinIps(agent.RootElement.GetProperty("data").GetProperty("result").EnumerateArray()
                 .Where(i => Str(i, "name") != "lo" && i.TryGetProperty("ip-addresses", out _))
@@ -339,7 +442,7 @@ public sealed class ProxmoxSource : IResourceSource, IDisposable
 
     /// <summary>Without the agent: what the VM said over SSH, else the address the user logs in to, else the node's guess.</summary>
     string? GuestAddress(string id) =>
-        (_guests.TryGetValue(id, out var probe) ? probe.Reading?.Ips : null)
+        _disks.GetValueOrDefault(id)?.Guest?.Reading?.Ips
         ?? (_cfg.GuestLogins.TryGetValue(id, out var login) ? login.Host : null)
         ?? GuessAddress(id);
 
@@ -353,7 +456,7 @@ public sealed class ProxmoxSource : IResourceSource, IDisposable
     {
         _http.Dispose();
         foreach (var s in _sensors.Values) s.Dispose();
-        foreach (var g in _guests.Values) g.Dispose();
+        foreach (var disk in _disks.Values) disk.Guest?.Dispose();
     }
 
     async Task<JsonDocument> GetAsync(string path, CancellationToken ct)
@@ -374,27 +477,31 @@ public sealed class ProxmoxSource : IResourceSource, IDisposable
         });
     }
 
-    /// <summary>netin/netout are cumulative and Proxmox refreshes them every ~10 s, so rate is taken between changes.</summary>
-    (long In, long Out) Rates(string id, long netIn, long netOut, DateTime now)
+    // The guest uptime changes on a new Proxmox sample, even when both byte counters stayed still.
+    (long?, long?) Traffic(string id, JsonElement r, bool running, TimeSpan uptime, SshProbe<NodeReading>? sensors)
     {
-        if (!_counters.TryGetValue(id, out var prev))
-        {
-            _counters[id] = (netIn, netOut, now, 0, 0);
-            return (0, 0);
-        }
-        if (netIn == prev.In && netOut == prev.Out) return (prev.RateIn, prev.RateOut);
-
-        var secs = Math.Max(1, (now - prev.At).TotalSeconds);
-        // Counters reset when a guest restarts: clamp to zero instead of a negative rate.
-        var rateIn = Math.Max(0, (long)((netIn - prev.In) / secs));
-        var rateOut = Math.Max(0, (long)((netOut - prev.Out) / secs));
-        _counters[id] = (netIn, netOut, now, rateIn, rateOut);
-        return (rateIn, rateOut);
+        TrafficMeter Meter() => _counters.TryGetValue(id, out var meter) ? meter : _counters[id] = new();
+        // The node's clock is sampled alongside its byte counters. SSH latency and PC clock changes don't affect it.
+        if (sensors?.Reading is { RxBytes: { } rx, TxBytes: { } tx, UptimeSeconds: { } at })
+            return Meter().Read(rx, tx, at);
+        if (running && sensors is null && uptime > TimeSpan.Zero
+            && Bytes(r, "netin") is { } nIn && Bytes(r, "netout") is { } nOut)
+            return Meter().Read(nIn, nOut, uptime.TotalSeconds);
+        _counters.Remove(id);
+        return (null, null);
     }
+
+    static (long Used, long Total) Usage(JsonElement e, string used, string total) =>
+        Bytes(e, used) is { } u && Bytes(e, total) is long t and > 0 ? (u, t) : (0, 0);
+
+    static long? Bytes(JsonElement e, string name) =>
+        Number(e, name) is double n and >= 0 and < long.MaxValue ? (long)n : null;
 
     static string Str(JsonElement e, string name) =>
         e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString()! : "";
 
-    static double Num(JsonElement e, string name) =>
-        e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.Number ? v.GetDouble() : 0;
+    static double? Number(JsonElement e, string name) =>
+        e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.Number ? v.GetDouble() : null;
+
+    static double Num(JsonElement e, string name) => Number(e, name) ?? 0;
 }

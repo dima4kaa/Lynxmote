@@ -13,6 +13,7 @@ namespace Lynxmote.App;
 
 public partial class MainWindow : Window
 {
+    const double BothPanelsWidth = 1700;
     WindowNotificationManager? _toasts;
 
     public MainWindow()
@@ -21,6 +22,16 @@ public partial class MainWindow : Window
         // Right-click acts on the row under the cursor, like in a spreadsheet.
         ResourceGrid.AddHandler(PointerPressedEvent, SelectRowOnRightClick, RoutingStrategies.Tunnel);
         AddHandler(KeyDownEvent, Shortcuts, RoutingStrategies.Tunnel);
+        // Fit the summary in the actual gap between search and the title bar actions.
+        SummarySlot.SizeChanged += (_, e) =>
+        {
+            HeaderStats.IsVisible = e.NewSize.Width >= 208;
+            HeaderLoad.IsVisible = e.NewSize.Width >= 380;
+        };
+        SizeChanged += (_, e) =>
+        {
+            if (DataContext is MainViewModel vm) vm.RoomForBothPanels = e.NewSize.Width >= BothPanelsWidth;
+        };
     }
 
     void Shortcuts(object? sender, KeyEventArgs e)
@@ -53,13 +64,16 @@ public partial class MainWindow : Window
     protected override void OnOpened(EventArgs e)
     {
         base.OnOpened(e);
+        Vm.RoomForBothPanels = Bounds.Width >= BothPanelsWidth;
+        if (_toasts is not null) return;
         _toasts = new WindowNotificationManager(this) { Position = NotificationPosition.BottomRight, MaxItems = 4, Margin = new Thickness(0, 0, 8, 48) };
-        Vm.Alert += ShowToast;
+        if (_tray is null && OperatingSystem.IsWindows() && this.TryGetPlatformHandle() is { HandleDescriptor: "HWND", Handle: var hwnd } && hwnd != 0)
+            AttachTray(new WindowsTray(this, hwnd, Vm));
+        Vm.Alert += OnAlert;
     }
 
     void ShowToast(AlertEvent e)
     {
-        if (e.Severity == Severity.Info) return; // info goes to the log only
         var type = e.Severity == Severity.Critical ? NotificationType.Error : NotificationType.Warning;
         _toasts?.Show(new Notification(e.ResourceName, e.Message, type));
     }
@@ -82,11 +96,23 @@ public partial class MainWindow : Window
         Vm.SaveTheme(toLight ? "Light" : "Dark");
     }
 
-    void OpenSettings(object? sender, RoutedEventArgs e) => new SettingsWindow(Vm).ShowDialog(this);
+    void OpenSettings(object? sender, RoutedEventArgs e)
+    {
+        var settings = new SettingsWindow(Vm, _tray?.EnsureIcon() == true);
+        if (Screens.ScreenFromWindow(this) is { } screen)
+            settings.MaxHeight = Math.Min(settings.MaxHeight, screen.WorkingArea.Height / screen.Scaling - 24);
+        _ = settings.ShowDialog(this);
+    }
+
+    void ToTray_Click(object? sender, RoutedEventArgs e)
+    {
+        if (!TryHideToTray())
+            _toasts?.Show(new Notification("Lynxmote", L.T("Не удалось создать значок в трее."), NotificationType.Warning));
+    }
 
     void OpenWidgets(object? sender, RoutedEventArgs e) => new WidgetsWindow(Vm).ShowDialog(this);
 
-    void Exit_Click(object? sender, RoutedEventArgs e) => Close();
+    void Exit_Click(object? sender, RoutedEventArgs e) => ExitApplication();
 
     // shortcut: Explorer is Windows only; use TopLevel.Launcher when the app ships for other OSes.
     void OpenLog(object? sender, RoutedEventArgs e) =>
@@ -136,7 +162,19 @@ public partial class MainWindow : Window
     void Log_DoubleTapped(object? sender, TappedEventArgs e)
     {
         // Server-wide events (lost connection) have no row to point at.
-        if ((e.Source as StyledElement)?.DataContext is AlertEvent { Id: { } key } && Vm.Reveal(key) is { } row) GoTo(row);
+        if ((e.Source as StyledElement)?.DataContext is AlertEvent { Id: { } key } && Vm.RowOf(key) is { } row)
+        {
+            if (!Vm.RoomForBothPanels) Vm.IsLogOpen = false;
+            GoTo(row);
+        }
+    }
+
+    async void ClearEvents_Click(object? sender, RoutedEventArgs e)
+    {
+        if (Vm.Events.Count > 0 && await ConfirmAsync(L.T("Очистить журнал событий?"),
+            L.T("Сохранённые события будут удалены и из свойств машин. Это действие нельзя отменить."),
+            L.T("Очистить"), allowSkip: false))
+            Vm.ClearEvents();
     }
 
     /// <summary>Shows a VM in the table or a node in the inspector.</summary>
@@ -191,6 +229,8 @@ public partial class MainWindow : Window
 
     ResourceRow? Inspected => Vm.Selected;
 
+    void CloseInspector(object? sender, RoutedEventArgs e) => Vm.InspectorOpen = false;
+
     async void InspectorStart_Click(object? sender, RoutedEventArgs e) => await Act(PowerAction.Start, Inspected);
     async void InspectorStop_Click(object? sender, RoutedEventArgs e) => await Act(PowerAction.Stop, Inspected);
     async void InspectorReboot_Click(object? sender, RoutedEventArgs e) => await Act(PowerAction.Reboot, Inspected);
@@ -232,14 +272,7 @@ public partial class MainWindow : Window
         if (SelectedRows.FirstOrDefault() is { } row) OpenLogin(row);
     }
 
-    /// <summary>Only real servers have something to log in to; the demo cluster needs no SSH.</summary>
-    bool CanLogin(ResourceRow row) => Vm.SourceOf(row) is ProxmoxSource && (row.IsNode || row.LocalId.StartsWith("qemu/"));
-
-    void OpenLogin(ResourceRow row)
-    {
-        if (CanLogin(row) && Vm.SourceOf(row) is ProxmoxSource source && Vm.ConfigOf(row) is { } cfg)
-            new LoginWindow(row, Vm, source, cfg).ShowDialog(this);
-    }
+    void OpenLogin(ResourceRow row) => _ = LoginWindow.ShowForAsync(this, row, Vm);
 
     void RowMenu_Opening(object? sender, System.ComponentModel.CancelEventArgs e)
     {
@@ -254,7 +287,7 @@ public partial class MainWindow : Window
         StartItem.IsVisible = rows.Any(r => r.CanStart);
         StopItem.IsVisible = RebootItem.IsVisible = rows.Any(r => r.CanStop);
         SnapshotItem.IsVisible = PowerSeparator.IsVisible = rows.Any(r => !r.IsNode);
-        LoginItem.IsVisible = rows.Count == 1 && CanLogin(rows[0]);
+        LoginItem.IsVisible = rows.Count == 1 && LoginWindow.Available(rows[0], Vm);
 
         SectionMenu.Items.Clear();
         foreach (var section in Vm.Sections)
@@ -441,11 +474,28 @@ public partial class MainWindow : Window
     {
         if ((e.Source as StyledElement)?.DataContext is not SourceState source) return;
         e.Handled = true;
-        OpenMenu((Control)e.Source!, Item(L.T("Отключить сервер"), async () =>
+        var disconnect = Item(L.T("Отключить сервер"), async () =>
         {
             if (await ConfirmAsync(L.F("Отключить «{0}»?", source.Title), L.T("Сервер пропадёт из таблицы, токен будет удалён."), L.T("Отключить")))
                 Vm.RemoveSource(source);
-        }));
+        });
+        if (source.Source is not ProxmoxSource)
+        {
+            OpenMenu((Control)e.Source!, disconnect);
+            return;
+        }
+        var mode = new MenuItem
+        {
+            Header = L.T("Без гостевого агента"),
+            ToggleType = MenuItemToggleType.CheckBox,
+            IsChecked = source.SkipGuestAgent,
+        };
+        mode.Click += (_, _) =>
+        {
+            source.SkipGuestAgent = mode.IsChecked;
+            Vm.SaveSettings();
+        };
+        OpenMenu((Control)e.Source!, mode, disconnect);
     }
 
     // ---- helpers ----
@@ -469,13 +519,13 @@ public partial class MainWindow : Window
     // Confirmations the user switched off until the app restarts, keyed by the action's verb.
     static readonly HashSet<string> SkippedConfirmations = [];
 
-    async Task<bool> ConfirmAsync(string title, string text, string ok)
+    async Task<bool> ConfirmAsync(string title, string text, string ok, bool allowSkip = true)
     {
-        if (SkippedConfirmations.Contains(ok)) return true;
+        if (allowSkip && SkippedConfirmations.Contains(ok)) return true;
         var yes = new Button { Content = ok, Padding = new Thickness(16, 6) };
         yes.Classes.Add("accent");
         var no = new Button { Content = L.T("Отмена"), Padding = new Thickness(16, 6) };
-        var skip = new CheckBox { Content = L.T("Не показывать в этой сессии"), FontSize = 12 };
+        var skip = new CheckBox { Content = L.T("Не показывать в этой сессии"), FontSize = 12, IsVisible = allowSkip };
         var body = new StackPanel
         {
             Spacing = 12,

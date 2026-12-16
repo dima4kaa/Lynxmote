@@ -120,6 +120,8 @@ public partial class MainWindow
         base.OnPropertyChanged(change);
         if (change.Property == WindowStateProperty && WindowState != WindowState.Minimized)
             _restoreState = WindowState;
+        if (change.Property == IconProperty && _tray is not null)
+            Dispatcher.UIThread.Post(() => _tray?.EnsureIcon());
     }
 
     bool IsInBackground => !IsVisible || WindowState == WindowState.Minimized;

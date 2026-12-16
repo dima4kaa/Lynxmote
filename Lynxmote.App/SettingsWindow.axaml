@@ -2,18 +2,103 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:app="using:Lynxmote.App"
         x:Class="Lynxmote.App.SettingsWindow"
-        Title="{app:T 'Настройки'}" Icon="/Assets/app.ico"
-        Width="470" MaxHeight="700" SizeToContent="Height" CanResize="False" ShowInTaskbar="False"
+        Title="{app:T 'Настройки'}" Icon="{DynamicResource AppIcon}"
+        Width="540" MaxHeight="810" SizeToContent="Height" CanResize="False" ShowInTaskbar="False"
         WindowStartupLocation="CenterOwner"
         Background="{DynamicResource Surface}">
+  <Window.Resources>
+    <DataTemplate x:Key="LookSample" x:DataType="app:AppearancePreview">
+      <Border Background="{Binding Background}" CornerRadius="{Binding Radius}" Padding="11,10">
+        <StackPanel Spacing="10">
+          <StackPanel Orientation="Horizontal" Spacing="7">
+            <Image Source="{Binding Logo}" Width="23" Height="23" RenderOptions.BitmapInterpolationMode="HighQuality" />
+            <TextBlock Text="{Binding Title}" Foreground="{Binding Ink}" FontSize="13" FontWeight="SemiBold" VerticalAlignment="Center" />
+          </StackPanel>
+          <Grid Height="24" RowDefinitions="*,*,*">
+            <Border Height="{Binding BarHeight}" Background="{Binding Line}" CornerRadius="{Binding BarRadius}">
+              <Border Width="76" HorizontalAlignment="Left" Background="{Binding Cpu}" CornerRadius="{Binding BarRadius}" />
+            </Border>
+            <Border Grid.Row="1" Height="{Binding BarHeight}" Background="{Binding Line}" CornerRadius="{Binding BarRadius}">
+              <Border Width="49" HorizontalAlignment="Left" Background="{Binding Memory}" CornerRadius="{Binding BarRadius}" />
+            </Border>
+            <Border Grid.Row="2" Height="{Binding BarHeight}" Background="{Binding Line}" CornerRadius="{Binding BarRadius}">
+              <Border Width="92" HorizontalAlignment="Left" Background="{Binding Disk}" CornerRadius="{Binding BarRadius}" />
+            </Border>
+          </Grid>
+        </StackPanel>
+      </Border>
+    </DataTemplate>
+  </Window.Resources>
+  <Window.Styles>
+    <Style Selector="RadioButton.pick">
+      <Setter Property="HorizontalAlignment" Value="Stretch" />
+      <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+      <Setter Property="Padding" Value="3" />
+      <Setter Property="MinHeight" Value="0" />
+      <Setter Property="Template">
+        <ControlTemplate>
+          <Border x:Name="Frame" BorderThickness="2" BorderBrush="{DynamicResource Line}"
+                  CornerRadius="{DynamicResource CardRadius}" Background="{DynamicResource Bg}" Padding="{TemplateBinding Padding}">
+            <Grid>
+              <ContentPresenter Content="{TemplateBinding Content}" ContentTemplate="{TemplateBinding ContentTemplate}"
+                                HorizontalContentAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                VerticalContentAlignment="Center" />
+              <PathIcon x:Name="Check" IsVisible="False" Width="13" Height="11" Margin="0,16,10,0"
+                        HorizontalAlignment="Right" VerticalAlignment="Top" Foreground="{DynamicResource AccentText}"
+                        Data="M1 7 L3 5 L6 8 L14 0 L16 2 L6 12 Z" />
+            </Grid>
+          </Border>
+        </ControlTemplate>
+      </Setter>
+    </Style>
+    <Style Selector="RadioButton.pick:pointerover /template/ Border#Frame">
+      <Setter Property="BorderBrush" Value="{DynamicResource Muted}" />
+    </Style>
+    <Style Selector="RadioButton.pick:checked /template/ Border#Frame">
+      <Setter Property="BorderBrush" Value="{DynamicResource AccentText}" />
+      <Setter Property="Background" Value="{DynamicResource Selected}" />
+    </Style>
+    <Style Selector="RadioButton.pick.look">
+      <Setter Property="ContentTemplate" Value="{StaticResource LookSample}" />
+    </Style>
+    <Style Selector="RadioButton.look:checked /template/ PathIcon#Check">
+      <Setter Property="IsVisible" Value="True" />
+    </Style>
+    <Style Selector="RadioButton.mode">
+      <Setter Property="Padding" Value="12,5" />
+      <Setter Property="FontSize" Value="12" />
+      <Setter Property="HorizontalContentAlignment" Value="Center" />
+    </Style>
+    <Style Selector="RadioButton.mode /template/ Border#Frame">
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="CornerRadius" Value="6" />
+    </Style>
+  </Window.Styles>
   <DockPanel Margin="24,22">
     <StackPanel DockPanel.Dock="Bottom" Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8" Margin="0,18,0,0">
-      <Button Content="{app:T 'Отмена'}" Click="Cancel_Click" Padding="16,6" IsCancel="True" />
+      <Button x:Name="CancelButton" Content="{app:T 'Отмена'}" Click="Cancel_Click" Padding="16,6" IsCancel="True" />
       <Button x:Name="SaveButton" Classes="accent" Content="{app:T 'Сохранить'}" Click="Save_Click" Padding="16,6" IsDefault="True" />
     </StackPanel>
+    <TextBlock DockPanel.Dock="Bottom" x:Name="SaveError" Foreground="{DynamicResource CriticalText}"
+               IsVisible="False" TextWrapping="Wrap" FontSize="12" Margin="0,6,0,0" />
     <ScrollViewer HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
     <StackPanel Spacing="12" Margin="0,0,10,0">
-    <TextBlock Text="{app:T 'Пороги предупреждений'}" FontSize="18" FontWeight="SemiBold" />
+    <DockPanel>
+      <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="5">
+        <RadioButton x:Name="LightChoice" Classes="pick mode" GroupName="Mode" Content="{app:T 'Светлая'}" />
+        <RadioButton x:Name="DarkChoice" Classes="pick mode" GroupName="Mode" Content="{app:T 'Тёмная'}" />
+      </StackPanel>
+      <TextBlock Text="{app:T 'Оформление'}" FontSize="18" FontWeight="SemiBold" VerticalAlignment="Center" />
+    </DockPanel>
+    <Grid ColumnDefinitions="*,*,*" ColumnSpacing="10">
+      <RadioButton x:Name="GraphiteChoice" Classes="pick look" GroupName="Design" AutomationProperties.Name="{app:T 'Графит'}" />
+      <RadioButton x:Name="MintChoice" Grid.Column="1" Classes="pick look" GroupName="Design" AutomationProperties.Name="{app:T 'Мята'}" />
+      <RadioButton x:Name="PixelChoice" Grid.Column="2" Classes="pick look" GroupName="Design" AutomationProperties.Name="{app:T 'Пиксель'}" />
+    </Grid>
+    <TextBlock x:Name="DemoHint" Classes="muted" FontSize="12" IsVisible="False" TextWrapping="Wrap"
+               Text="{app:T 'В отдельном демо настройки действуют до выхода из приложения.'}" />
+    <Border Height="1" Background="{DynamicResource Line}" Margin="0,4" />
+    <TextBlock Text="{app:T 'Пороги предупреждений'}" FontSize="15" FontWeight="SemiBold" />
     <TextBlock Classes="muted" FontSize="12" TextWrapping="Wrap"
                Text="{app:T 'Значения для всех серверов. Для отдельного сервера их можно переопределить в его свойствах.'}" />
 
@@ -35,7 +120,7 @@
       <TextBlock x:Name="TrayHint" Classes="muted" FontSize="12" TextWrapping="Wrap" />
     </StackPanel>
 
-    <StackPanel Spacing="8" Margin="0,8,0,0">
+    <StackPanel x:Name="ConnectionsSection" Spacing="8" Margin="0,8,0,0">
       <TextBlock Text="{app:T 'Список серверов'}" FontSize="15" FontWeight="SemiBold" />
       <TextBlock Classes="muted" FontSize="12" TextWrapping="Wrap"
                  Text="{app:T 'Файл с адресами и Token ID, чтобы перенести серверы на другой компьютер. Секреты в файл не попадают: при импорте их нужно ввести заново.'}" />
@@ -47,7 +132,7 @@
                  IsVisible="{Binding $self.Text, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
     </StackPanel>
 
-    <StackPanel Spacing="8" Margin="0,8,0,0">
+    <StackPanel x:Name="LanguageSection" Spacing="8" Margin="0,8,0,0">
       <TextBlock Text="{app:T 'Язык'}" FontSize="15" FontWeight="SemiBold" />
       <StackPanel Orientation="Horizontal" Spacing="8">
         <ComboBox x:Name="LanguageBox" Width="160" SelectionChanged="Language_Changed">

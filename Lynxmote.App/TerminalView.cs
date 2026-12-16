@@ -23,21 +23,15 @@ public sealed class TerminalView : Control, IDisposable
 {
     const double FontSize = 15;
     static readonly FontFamily Family = new("Consolas, Cascadia Mono, DejaVu Sans Mono, Liberation Mono");
-    const string CursorColor = "#93FFDB";
-    static readonly IBrush Caret = Brush.Parse(CursorColor);
-    static readonly IBrush CaretFill = Brush.Parse("#5593FFDB");
+    readonly SolidColorBrush _caret = new();
+    readonly SolidColorBrush _caretFill = new();
+    int _selection;
     readonly Terminal _screen = new(new TerminalOptions
     {
         TermName = "xterm-256color", Scrollback = 5000,
         ClipboardReadEnabled = false, ClipboardWriteEnabled = false, AllowPasteControls = false,
         SixelEnabled = false, KittyGraphicsEnabled = false, ITerm2ImagesEnabled = false,
         KittyKeyboardEnabled = false, KittyNotificationsEnabled = false, PointerShapesEnabled = false,
-        Theme = new ThemeOptions
-        {
-            Background = "#0E121C", Foreground = "#F0F3FF", Cursor = CursorColor,
-            Red = "#F87171", Green = "#78E3C9", Yellow = "#FFB440", Blue = "#88A4FF",
-            Magenta = "#C4A5FF", Cyan = "#63D9E8", BrightBlack = "#A3B0C9",
-        },
     });
     readonly double _cellWidth, _cellHeight;
     readonly Dictionary<int, IBrush> _brushes = [];
@@ -51,6 +45,12 @@ public sealed class TerminalView : Control, IDisposable
 
     public TerminalView()
     {
+        if (Application.Current is App app)
+        {
+            ApplyDesign(app.CurrentDesign);
+            app.DesignChanged += ApplyDesign;
+        }
+        else ApplyDesign(Appearance.CreateAll()[0]);
         Focusable = ClipToBounds = true;
         Cursor = new Cursor(StandardCursorType.Ibeam);
         var m = Text("M", Brushes.White, default);
@@ -62,6 +62,24 @@ public sealed class TerminalView : Control, IDisposable
         SizeChanged += (_, _) => ResizeGrid();
         GotFocus += (_, _) => FocusChanged(true);
         LostFocus += (_, _) => FocusChanged(false);
+    }
+
+    // Recolour the existing buffer without resetting the parser, scrollback or SSH channel.
+    void ApplyDesign(Appearance design)
+    {
+        var colors = design.Dark;
+        var theme = new ThemeOptions
+        {
+            Background = colors.Bg, Foreground = colors.Text, Cursor = design.Cursor,
+            Red = "#F87171", Green = design.Id == "Mint" ? "#4EE5C9" : "#78E3C9",
+            Yellow = "#FFB440", Blue = "#88A4FF", Magenta = "#C4A5FF", Cyan = "#63D9E8", BrightBlack = colors.Muted,
+        };
+        _screen.Options.Theme = theme;
+        _screen.Colors.ApplyTheme(theme);
+        _caret.Color = Color.Parse(design.Cursor);
+        _caretFill.Color = Color.FromArgb(0x55, _caret.Color.R, _caret.Color.G, _caret.Color.B);
+        _selection = design.Id == "Mint" ? 0x12605D : 0x354977;
+        InvalidateVisual();
     }
 
     void FocusChanged(bool focused)
@@ -292,7 +310,7 @@ public sealed class TerminalView : Control, IDisposable
                 var fg = Resolve(a.GetFgColorKind(), a.GetFgColor(), palette.Foreground);
                 var paper = Resolve(a.GetBgColorKind(), a.GetBgColor(), palette.Background);
                 if (a.IsInverse() ^ _screen.ReverseVideo) (fg, paper) = (paper, fg);
-                if (selected) (paper, fg) = (0x354977, 0xFFFFFF);
+                if (selected) (paper, fg) = (_selection, 0xFFFFFF);
                 var rect = new Rect(start * _cellWidth, y * _cellHeight, (x - start) * _cellWidth, _cellHeight);
                 if (paper != bg) dc.FillRectangle(ColorBrush(paper), rect);
                 if (a.IsInvisible() || cell.Width == 0) continue;
@@ -312,18 +330,20 @@ public sealed class TerminalView : Control, IDisposable
         {
             var rect = new Rect(Math.Min(b.X, _screen.Cols - 1) * _cellWidth, b.Y * _cellHeight, _cellWidth, _cellHeight);
             if (_screen.Options.CursorStyle == CursorStyle.Underline)
-                dc.FillRectangle(Caret, new Rect(rect.X, rect.Bottom - 2, rect.Width, 2));
+                dc.FillRectangle(_caret, new Rect(rect.X, rect.Bottom - 2, rect.Width, 2));
             else if (_screen.Options.CursorStyle == CursorStyle.Bar)
-                dc.FillRectangle(Caret, new Rect(rect.X, rect.Y, 2, rect.Height));
-            else dc.DrawRectangle(CaretFill, new Pen(Caret), rect);
+                dc.FillRectangle(_caret, new Rect(rect.X, rect.Y, 2, rect.Height));
+            else dc.DrawRectangle(_caretFill, new Pen(_caret), rect);
         }
         if (!b.IsAtBottom && b.Length > 0)
-            dc.FillRectangle(Caret, new Rect(Bounds.Width - 3, Bounds.Height * b.YDisp / b.Length, 3,
+            dc.FillRectangle(_caret, new Rect(Bounds.Width - 3, Bounds.Height * b.YDisp / b.Length, 3,
                 Math.Max(4, Bounds.Height * _screen.Rows / b.Length)));
     }
 
     public void Dispose()
     {
+        if (_disposed) return;
+        if (Application.Current is App app) app.DesignChanged -= ApplyDesign;
         _disposed = true;
         _screen.Dispose();
         Input = null;

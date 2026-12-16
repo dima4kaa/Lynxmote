@@ -92,8 +92,16 @@ public partial class MainWindow : Window
     void ToggleTheme(object? sender, RoutedEventArgs e)
     {
         var toLight = ActualThemeVariant == ThemeVariant.Dark;
-        Application.Current!.RequestedThemeVariant = toLight ? ThemeVariant.Light : ThemeVariant.Dark;
-        Vm.SaveTheme(toLight ? "Light" : "Dark");
+        try
+        {
+            Vm.SaveTheme(toLight ? "Light" : "Dark");
+            Application.Current!.RequestedThemeVariant = toLight ? ThemeVariant.Light : ThemeVariant.Dark;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            _toasts?.Show(new Notification(L.T("Оформление"),
+                L.F("Не удалось сохранить настройки. {0}", ex.Message), NotificationType.Error));
+        }
     }
 
     void OpenSettings(object? sender, RoutedEventArgs e)
@@ -127,6 +135,69 @@ public partial class MainWindow : Window
     }
 
     void OpenDemo(object? sender, RoutedEventArgs e) => Vm.EnableDemo();
+
+    void CreateVm_Click(object? sender, RoutedEventArgs e) => OpenCreateVm(Vm.Selected);
+    void CreateLxc_Click(object? sender, RoutedEventArgs e) => OpenCreateVm(Vm.Selected, container: true);
+    void CreateTemplate_Click(object? sender, RoutedEventArgs e) => OpenTemplates();
+
+    void OpenCreateVm(ResourceRow? preferred, bool container = false) =>
+        ShowGuestDialog(new CreateVmWindow(Vm, preferred, container), reveal: true);
+
+    void OpenTemplates(ResourceRow? node = null)
+    {
+        var choices = (from state in Vm.Sources
+                       where state.Online
+                       let source = state.Source as IGuestManager
+                       where source is not null
+                       from template in source.Templates
+                       where node is null || node.SourceKey == source.Key && node.Node == template.Target.Node
+                       where Vm.Nodes.Any(n => n.SourceKey == source.Key && n.Node == template.Target.Node && n.Running && !n.Stale)
+                       select new GuestSelection(source, template.Target, template.Name)).ToArray();
+        ShowGuestDialog(new GuestActionWindow(Vm, GuestAction.Clone, choices, templates: true), reveal: true);
+    }
+
+    void Manage(ResourceRow? row, GuestAction action)
+    {
+        if (row is not { GuestTarget: { } target, Stale: false } || Vm.SourceOf(row) is not IGuestManager source) return;
+        var choice = new GuestSelection(source, target, row.Name);
+        ShowGuestDialog(new GuestActionWindow(Vm, action, [choice]), reveal: action == GuestAction.Clone);
+    }
+
+    async void ShowGuestDialog(Window dialog, bool reveal)
+    {
+        if (Screens.ScreenFromWindow(this) is { } screen)
+        {
+            dialog.MaxHeight = Math.Min(dialog.MaxHeight, screen.WorkingArea.Height / screen.Scaling - 24);
+            dialog.MaxWidth = Math.Min(dialog.MaxWidth, screen.WorkingArea.Width / screen.Scaling - 24);
+        }
+        // CenterOwner positions the loading view. The form grows when the node responds.
+        dialog.SizeChanged += (_, e) =>
+        {
+            if (!dialog.IsVisible || e.NewSize.Height <= e.PreviousSize.Height ||
+                dialog.Screens.ScreenFromWindow(dialog) is not { } display) return;
+            var area = display.WorkingArea;
+            var bottom = area.Bottom - (int)Math.Ceiling((e.NewSize.Height + 8) * display.Scaling);
+            if (dialog.Position.Y > bottom)
+                dialog.Position = new PixelPoint(dialog.Position.X, Math.Max(area.Y, bottom));
+        };
+        if (await dialog.ShowDialog<AlertEvent?>(this) is not { } created || _exiting) return;
+        if (!reveal || created.Id is not { } key)
+        {
+            _toasts?.Show(new Notification(created.ResourceName, created.Message, NotificationType.Success));
+            return;
+        }
+        var row = Vm.Rows.FirstOrDefault(r => r.Key == key);
+        var message = row is null ? created.Message + " " + L.T("Ожидаем обновления списка VM.") : created.Message;
+        _toasts?.Show(new Notification(created.ResourceName, message, NotificationType.Success));
+        if (row is null)
+        {
+            // Proxmox can finish qmcreate before its cluster cache lists the guest.
+            var before = (Vm.Selected, Vm.Search, Vm.NodeFilter, Vm.OnlyProblems, Vm.SelectedTab);
+            row = await Vm.WaitForRowAsync(key);
+            if (_exiting || !IsVisible || before != (Vm.Selected, Vm.Search, Vm.NodeFilter, Vm.OnlyProblems, Vm.SelectedTab)) return;
+        }
+        if (row is not null) GoTo(row);
+    }
 
     // ---- table ----
 
@@ -210,11 +281,17 @@ public partial class MainWindow : Window
     {
         if (sender is not Control { DataContext: ResourceRow node } c) return;
         e.Handled = true;
+        var create = Item(L.T("Создать VM…"), () => OpenCreateVm(node));
+        create.IsEnabled = node.Running && !node.Stale && Vm.SourceOf(node) is IVmCreator;
+        var container = Item(L.T("Создать LXC…"), () => OpenCreateVm(node, container: true));
+        var template = Item(L.T("Из шаблона VM или LXC…"), () => OpenTemplates(node));
+        container.IsEnabled = template.IsEnabled = create.IsEnabled && Vm.SourceOf(node) is IGuestManager;
         new ContextMenu
         {
             ItemsSource = new Control[]
             {
                 Item(L.T(node.IsFilterActive ? "Показать все VM" : "Показать только VM этой ноды"), () => Vm.ToggleNodeFilter(node)),
+                create, container, template, new Separator(),
                 Item(L.T("Терминал"), () => OpenTerminal(node)),
                 Item(L.T("Файлы"), () => OpenFiles(node)),
                 Item(L.T("Вход по SSH…"), () => OpenLogin(node)),
@@ -228,6 +305,23 @@ public partial class MainWindow : Window
     // ---- inspector ----
 
     ResourceRow? Inspected => Vm.Selected;
+
+    void InspectorEdit_Click(object? sender, RoutedEventArgs e) => Manage(Inspected, GuestAction.Edit);
+    void InspectorMore_Click(object? sender, RoutedEventArgs e)
+    {
+        if (sender is not Control c || Inspected is not { } row) return;
+        OpenMenu(c,
+            Item(L.T("Увеличить диск…"), () => Manage(row, GuestAction.Resize)),
+            Item(L.T("Клонировать…"), () => Manage(row, GuestAction.Clone)),
+            new Separator(),
+            Item(L.T("Удалить…"), () => Manage(row, GuestAction.Delete)));
+    }
+
+    ResourceRow? SingleGuest => SelectedRows is [var row] ? row : null;
+    void Edit_Click(object? sender, RoutedEventArgs e) => Manage(SingleGuest, GuestAction.Edit);
+    void Resize_Click(object? sender, RoutedEventArgs e) => Manage(SingleGuest, GuestAction.Resize);
+    void Clone_Click(object? sender, RoutedEventArgs e) => Manage(SingleGuest, GuestAction.Clone);
+    void DeleteGuest_Click(object? sender, RoutedEventArgs e) => Manage(SingleGuest, GuestAction.Delete);
 
     void CloseInspector(object? sender, RoutedEventArgs e) => Vm.InspectorOpen = false;
 
@@ -288,6 +382,8 @@ public partial class MainWindow : Window
         StopItem.IsVisible = RebootItem.IsVisible = rows.Any(r => r.CanStop);
         SnapshotItem.IsVisible = PowerSeparator.IsVisible = rows.Any(r => !r.IsNode);
         LoginItem.IsVisible = rows.Count == 1 && LoginWindow.Available(rows[0], Vm);
+        EditItem.IsVisible = ResizeItem.IsVisible = CloneItem.IsVisible = DeleteGuestItem.IsVisible =
+            ManageSeparator.IsVisible = rows is [{ IsGuest: true, Stale: false } guest] && Vm.SourceOf(guest) is IGuestManager;
 
         SectionMenu.Items.Clear();
         foreach (var section in Vm.Sections)
@@ -513,7 +609,7 @@ public partial class MainWindow : Window
         return item;
     }
 
-    static void OpenMenu(Control target, params MenuItem[] items) =>
+    static void OpenMenu(Control target, params Control[] items) =>
         new ContextMenu { ItemsSource = items }.Open(target);
 
     // Confirmations the user switched off until the app restarts, keyed by the action's verb.

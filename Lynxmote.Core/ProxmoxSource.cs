@@ -12,7 +12,7 @@ public sealed record ConnectResult(bool Ok, string Message, string? UntrustedCer
 public sealed class ProxmoxException(string message) : Exception(message);
 
 /// <summary>Proxmox VE REST API with an API token; node temperature, connections and traffic come over SSH.</summary>
-public sealed class ProxmoxSource : IResourceSource, IDisposable
+public sealed partial class ProxmoxSource : IGuestManager, IDisposable
 {
     readonly HttpClient _http;
     readonly ServerConfig _cfg;
@@ -29,6 +29,8 @@ public sealed class ProxmoxSource : IResourceSource, IDisposable
         Title = cfg.Name;
         var handler = new HttpClientHandler
         {
+            // A 307/308 can otherwise resend a write (including a new container's password) to another endpoint.
+            AllowAutoRedirect = false,
             // Proxmox ships a self-signed cert: accept it only if its SHA-256 matches the one the user confirmed.
             ServerCertificateCustomValidationCallback = (_, cert, _, errors) =>
             {
@@ -131,6 +133,7 @@ public sealed class ProxmoxSource : IResourceSource, IDisposable
         using var doc = await GetAsync("cluster/resources", ct);
         var list = new List<ResourceSnapshot>();
         var all = doc.RootElement.GetProperty("data").EnumerateArray().ToList();
+        Templates = ReadTemplates(all);
         Problem = LacksRights(all.Where(r => Str(r, "type") == "node")) ? NoRights(_cfg.TokenId) : null;
         // The full answer only when its make-up changes, not every 2 s; Proxmox shuffles the order on every call.
         var shape = string.Join(" ", all.Select(r => Str(r, "id")).Order()) + Problem;
@@ -145,7 +148,7 @@ public sealed class ProxmoxSource : IResourceSource, IDisposable
                 "lxc" => ResourceKind.Container,
                 _ => null,
             };
-            if (kind is not { } k || Num(r, "template") == 1) continue;
+            if (kind is not { } k || Flag(r, "template")) continue;
 
             var id = Str(r, "id");
             var node = Str(r, "node");
@@ -499,6 +502,9 @@ public sealed class ProxmoxSource : IResourceSource, IDisposable
 
     static string Str(JsonElement e, string name) =>
         e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString()! : "";
+
+    static bool Flag(JsonElement e, string name) => e.TryGetProperty(name, out var value) &&
+        (value.ValueKind == JsonValueKind.True || value.ToString() == "1");
 
     static double? Number(JsonElement e, string name) =>
         e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.Number ? v.GetDouble() : null;

@@ -33,7 +33,11 @@ public partial class SourceState(IResourceSource source, Func<string, Thresholds
         }
     }
     public DateTime LastPoll { get; set; }
-    public bool Busy { get; set; }
+    internal Task CurrentPoll { get; set; } = Task.CompletedTask;
+    // The creation task records its own event, even when /cluster/resources lags behind.
+    internal HashSet<string> Creating { get; } = [];
+    internal HashSet<string> Deleting { get; } = [];
+    internal HashSet<string> Deleted { get; } = [];
     /// <summary>The server's last reported problem, so it is announced once and not on every poll.</summary>
     public string? Problem { get; set; }
     [ObservableProperty] private bool _online = true;
@@ -198,16 +202,8 @@ public partial class MainViewModel : ObservableObject, IDisposable
     public bool CloseToTray => _settings.CloseToTray;
     public bool DesktopNotifications => _settings.DesktopNotifications;
     public string Theme => _settings.Theme;
-
-    public string Language
-    {
-        get => _settings.Language;
-        set
-        {
-            _settings.Language = value;
-            _settings.Save();
-        }
-    }
+    public string Appearance => _settings.Appearance;
+    public string Language => _settings.Language;
 
     public bool NodesCollapsed
     {
@@ -265,17 +261,18 @@ public partial class MainViewModel : ObservableObject, IDisposable
     public async Task LoadAddressAsync(ResourceRow? row)
     {
         if (row is null || !row.Running || row.Agentless || row.LoadingAddress || row.Address is not null || SourceOf(row) is not { } source) return;
+        var version = row.AddressVersion;
         row.LoadingAddress = true;
         row.AddressText = "…";
         try
         {
             var node = row.Node;
             var address = await source.AddressAsync(row.LocalId, node, default);
-            if (!row.Running || row.Agentless || node != row.Node) return;
+            if (version != row.AddressVersion || !row.Running || row.Agentless || node != row.Node) return;
             row.Address ??= address;
             row.AddressText = row.Address ?? L.T("неизвестен");
         }
-        finally { row.LoadingAddress = false; }
+        finally { if (version == row.AddressVersion) row.LoadingAddress = false; }
     }
 
     partial void OnNodeFilterChanged(string? value)
@@ -333,11 +330,8 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
     public void SaveSettings() => _settings.Save();
 
-    public void SaveTheme(string theme)
-    {
-        _settings.Theme = theme;
-        _settings.Save();
-    }
+    public void SaveTheme(string theme) =>
+        SavePreferences(GlobalThresholds, CloseToTray, DesktopNotifications, Appearance, theme, Language);
 
     // ---- thresholds ----
 
@@ -347,12 +341,24 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
     public bool HasOwnThresholds(string key) => _settings.ThresholdsOf.ContainsKey(key);
 
-    public void SavePreferences(Thresholds t, bool closeToTray, bool desktopNotifications)
+    public void SavePreferences(Thresholds t, bool closeToTray, bool desktopNotifications,
+        string appearance, string theme, string language)
     {
+        var old = (_settings.Thresholds, _settings.CloseToTray, _settings.DesktopNotifications,
+            _settings.Appearance, _settings.Theme, _settings.Language);
         _settings.Thresholds = t;
         _settings.CloseToTray = closeToTray;
         _settings.DesktopNotifications = desktopNotifications;
-        _settings.Save();
+        _settings.Appearance = appearance;
+        _settings.Theme = theme;
+        _settings.Language = language;
+        try { _settings.Save(); }
+        catch
+        {
+            (_settings.Thresholds, _settings.CloseToTray, _settings.DesktopNotifications,
+                _settings.Appearance, _settings.Theme, _settings.Language) = old;
+            throw;
+        }
     }
 
     /// <summary>Own danger levels for one resource; null goes back to the global ones.</summary>
@@ -481,6 +487,22 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
     // ---- actions ----
 
+    // Guest configuration and lifecycle actions are in MainViewModel.Guests.cs.
+
+    internal async Task<ResourceRow?> WaitForRowAsync(string key)
+    {
+        if (_rows.TryGetValue(key, out var current)) return current;
+        var listed = new TaskCompletionSource<ResourceRow>(TaskCreationOptions.RunContinuationsAsynchronously);
+        void Check(object? sender, System.Collections.Specialized.NotifyCollectionChangedEventArgs args)
+        {
+            if (_rows.TryGetValue(key, out var row)) listed.TrySetResult(row);
+        }
+        Rows.CollectionChanged += Check;
+        try { return await listed.Task.WaitAsync(TimeSpan.FromSeconds(30)); }
+        catch (TimeoutException) { return null; }
+        finally { Rows.CollectionChanged -= Check; }
+    }
+
     public async Task RunAsync(PowerAction action, IReadOnlyList<ResourceRow> rows)
     {
         foreach (var r in rows)
@@ -533,8 +555,8 @@ public partial class MainViewModel : ObservableObject, IDisposable
     {
         var now = DateTime.UtcNow;
         foreach (var s in Sources)
-            if (!s.Busy && now - s.LastPoll >= s.Source.Interval)
-                _ = PollAsync(s);
+            if (s.CurrentPoll.IsCompleted && now - s.LastPoll >= s.Source.Interval)
+                s.CurrentPoll = PollAsync(s);
     }
 
     async Task PollAsync(SourceState s)
@@ -546,7 +568,6 @@ public partial class MainViewModel : ObservableObject, IDisposable
             if (real) Log.Write(s.Title, $"{e.Severity}: {e.ResourceName}: {e.Message}");
             reports.Add(e with { SourceName = e.Id is null ? null : s.Title });
         }
-        s.Busy = true;
         s.LastPoll = DateTime.UtcNow;
         try
         {
@@ -557,14 +578,21 @@ public partial class MainViewModel : ObservableObject, IDisposable
                 s.Online = true;
                 Report(new AlertEvent(DateTime.Now, Severity.Info, s.Title, L.T("Связь восстановлена")));
             }
+            if (s.Deleted.Count > 0)
+            {
+                // A just-deleted guest may still be in the cluster cache for a few seconds.
+                s.Deleted.IntersectWith(snaps.Select(r => r.Id));
+                snaps = snaps.Where(r => !s.Deleted.Contains(r.Id)).ToList();
+            }
             Merge(s, snaps);
             if (s.Source is ProxmoxSource { Problem: var problem } && problem != s.Problem)
             {
                 s.Problem = problem;
                 if (problem is not null) Report(new AlertEvent(DateTime.Now, Severity.Warning, s.Title, problem));
             }
-            foreach (var e in s.Engine.Observe(snaps, DateTime.Now))
+            foreach (var e in s.Engine.Observe(snaps, DateTime.Now, s.Creating, s.Deleting))
                 Report(e with { Id = e.Id is null ? null : s.Source.Key + ":" + e.Id });
+            if (s.Creating.Count != 0) s.Creating.ExceptWith(snaps.Select(r => r.Id));
         }
         catch (Exception e)
         {
@@ -577,10 +605,6 @@ public partial class MainViewModel : ObservableObject, IDisposable
                 foreach (var w in Widgets) w.Refresh(_rows);
                 if (OnlyProblems) View.Refresh();
             }
-        }
-        finally
-        {
-            s.Busy = false;
         }
         if (reports.Count > 0) Publish(reports);
         UpdateSummary();

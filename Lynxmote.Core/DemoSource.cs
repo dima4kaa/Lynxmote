@@ -1,17 +1,20 @@
 namespace Lynxmote.Core;
 
 /// <summary>Fake 3-node cluster with random incidents, for showing the app without a real Proxmox.</summary>
-public sealed class DemoSource : IResourceSource
+public sealed partial class DemoSource : IGuestManager
 {
     sealed class Item
     {
         public required string Id { get; init; }
-        public required string Name { get; init; }
+        public required string Name { get; set; }
         public required string Node { get; init; }
         public ResourceKind Kind { get; init; }
-        public long MemTotal { get; init; }
-        public long DiskTotal { get; init; }
+        public long MemTotal { get; set; }
+        public long DiskTotal { get; set; }
+        public GuestConfig? Config;
+        public Dictionary<string, GuestConfig> Snapshots { get; } = [];
         public bool Running = true;
+        public bool Created;
         public double Cpu, Mem, Disk, Net, Temp;
         public int Conn;
         public int Hot; // ticks left of an incident: CPU spike for guests, overheat for nodes
@@ -64,6 +67,13 @@ public sealed class DemoSource : IResourceSource
         }
         _items.Single(i => i.Name.EndsWith("backup")).Disk = 0.895; // crosses the 90% disk alert a few minutes into a demo
         _items.Single(i => i.Name.EndsWith("win-srv-2022")).Running = false;
+        foreach (var item in _items.Where(i => i.Kind != ResourceKind.Node))
+        {
+            var target = new GuestTarget(item.Node, item.Kind, int.Parse(item.Id.Split('/')[1]));
+            item.Config = NewConfig(target, item.Name.Split(" · ")[1], 2, (int)(item.MemTotal >> 20),
+                target.Container ? 512 : 0, (int)(item.DiskTotal / GB), "local-lvm", "vmbr0", null);
+            item.Snapshots["baseline"] = item.Config;
+        }
     }
 
     public Task<IReadOnlyList<ResourceSnapshot>> FetchAsync(CancellationToken ct)
@@ -77,8 +87,42 @@ public sealed class DemoSource : IResourceSource
     public Task<string> ApplyAsync(string id, PowerAction action, CancellationToken ct) =>
         Task.FromResult(Apply(id, action));
 
-    public Task<string?> AddressAsync(string id, string node, CancellationToken ct) => Task.FromResult<string?>(
-        id.StartsWith("node/") ? $"10.0.10.1{node[^1]}" : $"10.0.20.{int.Parse(id.Split('/')[1]) - 90}");
+    bool InUse(int id) => _items.Any(i => i.Id == $"qemu/{id}" || i.Id == $"lxc/{id}") || Templates.Any(t => t.Target.Id == id);
+
+    public Task<VmOptions> GetVmOptionsAsync(string node, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        if (!_items.Any(i => i.Kind == ResourceKind.Node && i.Node == node && i.Running))
+            throw new ProxmoxException(L.T("Нода недоступна."));
+        var id = 100;
+        while (InUse(id)) id++;
+        return Task.FromResult(new VmOptions(id,
+            [new("local-lvm", 512 * GB), new("shared-ssd", 1280 * GB)],
+            ["local:iso/debian-13-amd64-netinst.iso", "local:iso/ubuntu-24.04-live-server-amd64.iso", "local:iso/Win11.iso"],
+            ["vmbr0", "vmbr1"]));
+    }
+
+    public async Task CreateVmAsync(VmCreateRequest request, CancellationToken ct)
+    {
+        if (request.Problem() is { } problem) throw new ProxmoxException(problem);
+        var options = await GetVmOptionsAsync(request.Node, ct);
+        if (InUse(request.Id)) throw new ProxmoxException(L.F("VM ID {0} уже занят.", request.Id));
+        if (!options.Disks.Any(s => s.Id == request.Storage) ||
+            request.Iso is not null && !options.Isos.Contains(request.Iso) ||
+            request.Bridge is not null && !options.Bridges.Contains(request.Bridge))
+            throw new ProxmoxException(L.T("Параметры ноды изменились. Обновите список."));
+        AddGuest(NewConfig(new(request.Node, ResourceKind.Vm, request.Id), request.Name, request.Cores, request.MemoryMiB,
+            0, request.DiskGiB, request.Storage, request.Bridge, request.Vlan, sata: request.Os != VmGuestOs.Linux), request.Start);
+    }
+
+    public Task<string?> AddressAsync(string id, string node, CancellationToken ct)
+    {
+        if (id.StartsWith("node/")) return Task.FromResult<string?>($"10.0.10.1{node[^1]}");
+        var adapter = _items.FirstOrDefault(i => i.Id == id)?.Config?.Networks.FirstOrDefault();
+        if (adapter is null) return Task.FromResult<string?>(null);
+        var ip = adapter.Get("ip");
+        return Task.FromResult<string?>(ip?.Contains('/') == true ? ip.Split('/')[0] : $"10.0.20.{(int.Parse(id.Split('/')[1]) - 100) % 244 + 10}");
+    }
 
     public IReadOnlyList<ResourceSnapshot> Next(TimeSpan elapsed)
     {
@@ -108,13 +152,16 @@ public sealed class DemoSource : IResourceSource
                 item.Cpu = 0.6;
                 return L.T("Перезагружается");
             default:
-                return L.F("Создан снапшот {0}", $"pm{DateTime.Now:yyyyMMdd_HHmmss}");
+                var name = $"pm{DateTime.Now:yyyyMMdd_HHmmss}";
+                if (item.Config is { } config) item.Snapshots[name] = config;
+                return L.F("Создан снапшот {0}", name);
         }
     }
 
     void Incident()
     {
-        var guests = _items.Where(i => i.Kind != ResourceKind.Node).ToList();
+        // A simulated incident must not power on an empty VM the user just created.
+        var guests = _items.Where(i => i.Kind != ResourceKind.Node && !i.Created).ToList();
         switch (_rnd.Next(5))
         {
             case 0:

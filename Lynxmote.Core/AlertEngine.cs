@@ -25,6 +25,8 @@ public sealed class SustainedCheck(int consecutive, int inWindow, TimeSpan windo
 
     readonly Dictionary<string, State> _states = [];
 
+    internal void Forget(string key) => _states.Remove(key);
+
     public bool Observe(string key, bool active, DateTime now)
     {
         if (!_states.TryGetValue(key, out var s)) _states[key] = s = new State();
@@ -55,8 +57,18 @@ public sealed class AlertEngine(Func<string, Thresholds> thresholdsFor)
     readonly SustainedCheck _hold = new(consecutive: 2, inWindow: 3, TimeSpan.FromMinutes(1));
     Dictionary<string, ResourceSnapshot>? _last;
 
+    // A VM ID can immediately be reused. No samples or pending alarms belong to its next owner.
+    public void Forget(string id)
+    {
+        _last?.Remove(id);
+        _hold.Forget(id + "|cpu");
+        _hold.Forget(id + "|temp");
+        _hold.Forget(id + "|disk");
+    }
+
     /// <summary>The first call only records state, except for sustained-danger tracking.</summary>
-    public List<AlertEvent> Observe(IReadOnlyList<ResourceSnapshot> curr, DateTime now)
+    public List<AlertEvent> Observe(IReadOnlyList<ResourceSnapshot> curr, DateTime now,
+        IReadOnlySet<string>? creating = null, IReadOnlySet<string>? deleting = null)
     {
         var events = new List<AlertEvent>();
         var old = _last;
@@ -65,7 +77,7 @@ public sealed class AlertEngine(Func<string, Thresholds> thresholdsFor)
         foreach (var r in curr)
         {
             ResourceSnapshot? p = null;
-            if (old is not null && !old.Remove(r.Id, out p))
+            if (old is not null && !old.Remove(r.Id, out p) && creating?.Contains(r.Id) != true)
                 events.Add(new(now, Severity.Info, r.Name, L.T("Появился новый ресурс"), r.Id));
             if (p is not null && p.Running != r.Running)
                 events.Add(r.Running
@@ -93,7 +105,11 @@ public sealed class AlertEngine(Func<string, Thresholds> thresholdsFor)
 
         if (old is not null)
             foreach (var gone in old.Values)
-                events.Add(new(now, Severity.Critical, gone.Name, L.T("Пропал из кластера"), gone.Id));
+            {
+                Forget(gone.Id);
+                if (deleting?.Contains(gone.Id) != true)
+                    events.Add(new(now, Severity.Critical, gone.Name, L.T("Пропал из кластера"), gone.Id));
+            }
         return events;
     }
 }

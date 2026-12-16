@@ -8,40 +8,18 @@
     <ResourceDictionary>
       <ResourceDictionary.ThemeDictionaries>
         <ResourceDictionary x:Key="Light">
-          <SolidColorBrush x:Key="Bg" Color="#EAEAF0" />
-          <SolidColorBrush x:Key="Surface" Color="#F9F9FC" />
-          <SolidColorBrush x:Key="Line" Color="#DADDE9" />
-          <SolidColorBrush x:Key="Text" Color="#162036" />
-          <SolidColorBrush x:Key="Muted" Color="#5B657A" />
-          <SolidColorBrush x:Key="Hover" Color="#E9EBF4" />
-          <SolidColorBrush x:Key="Selected" Color="#E0E7FD" />
-          <SolidColorBrush x:Key="AccentText" Color="#355CD1" />
-          <SolidColorBrush x:Key="Memory" Color="#169982" />
-          <SolidColorBrush x:Key="Disk" Color="#8270CB" />
           <SolidColorBrush x:Key="HealthyText" Color="#12743E" />
           <SolidColorBrush x:Key="WarningText" Color="#915500" />
           <SolidColorBrush x:Key="CriticalText" Color="#B42C3E" />
           <StreamGeometry x:Key="IconTheme">M21.3 14.5 A9.65 9.65 0 1 1 9.5 2.7 A7.8 7.8 0 0 0 21.3 14.5 Z M17.7 16.8 A9.8 9.8 0 0 1 7.2 6.3 A7.6 7.6 0 0 0 17.7 16.8 Z</StreamGeometry>
         </ResourceDictionary>
         <ResourceDictionary x:Key="Dark">
-          <SolidColorBrush x:Key="Bg" Color="#0E121C" />
-          <SolidColorBrush x:Key="Surface" Color="#171D2C" />
-          <SolidColorBrush x:Key="Line" Color="#293246" />
-          <SolidColorBrush x:Key="Text" Color="#F0F3FF" />
-          <SolidColorBrush x:Key="Muted" Color="#A3B0C9" />
-          <SolidColorBrush x:Key="Hover" Color="#222B40" />
-          <SolidColorBrush x:Key="Selected" Color="#273651" />
-          <SolidColorBrush x:Key="AccentText" Color="#A5BAFF" />
-          <SolidColorBrush x:Key="Memory" Color="#78E3C9" />
-          <SolidColorBrush x:Key="Disk" Color="#AFA3FC" />
           <SolidColorBrush x:Key="HealthyText" Color="#50DB8E" />
           <SolidColorBrush x:Key="WarningText" Color="#FFB440" />
           <SolidColorBrush x:Key="CriticalText" Color="#FF8089" />
           <StreamGeometry x:Key="IconTheme">M11 1 H13 V5 H11 Z M11 19 H13 V23 H11 Z M1 11 H5 V13 H1 Z M19 11 H23 V13 H19 Z M3.5 5 L5 3.5 7.5 6 6 7.5 Z M16.5 18 L18 16.5 20.5 19 19 20.5 Z M3.5 19 L6 16.5 7.5 18 5 20.5 Z M16.5 6 L19 3.5 20.5 5 18 7.5 Z M12 6.5 A5.5 5.5 0 1 1 12 17.5 A5.5 5.5 0 1 1 12 6.5 Z M12 8.5 A3.5 3.5 0 1 0 12 15.5 A3.5 3.5 0 1 0 12 8.5 Z</StreamGeometry>
         </ResourceDictionary>
       </ResourceDictionary.ThemeDictionaries>
-      <SolidColorBrush x:Key="Brand" Color="#6A87FF" />
-      <SolidColorBrush x:Key="TerminalCursor" Color="#93FFDB" />
       <StreamGeometry x:Key="IconTerminal">M2 5 L3.5 3.5 12 12 3.5 20.5 2 19 9 12 Z M12 18 H22 V20 H12 Z</StreamGeometry>
       <StreamGeometry x:Key="IconClose">M3 4.5 L4.5 3 12 10.5 19.5 3 21 4.5 13.5 12 21 19.5 19.5 21 12 13.5 4.5 21 3 19.5 10.5 12 Z</StreamGeometry>
 
@@ -93,7 +71,7 @@
       <Setter Property="Background" Value="{DynamicResource Surface}" />
       <Setter Property="BorderBrush" Value="{DynamicResource Line}" />
       <Setter Property="BorderThickness" Value="1" />
-      <Setter Property="CornerRadius" Value="13" />
+      <Setter Property="CornerRadius" Value="{DynamicResource CardRadius}" />
       <Setter Property="Padding" Value="16" />
     </Style>
     <Style Selector="Button.icon, ToggleButton.icon">
@@ -105,20 +83,35 @@
       <Setter Property="VerticalAlignment" Value="Center" />
     </Style>
     <Style Selector="ToggleButton.icon:checked /template/ ContentPresenter#PART_ContentPresenter">
-      <Setter Property="Background" Value="{StaticResource Brand}" />
-      <Setter Property="Foreground" Value="White" />
+      <Setter Property="Background" Value="{DynamicResource Brand}" />
+      <Setter Property="Foreground" Value="{DynamicResource BrandInk}" />
     </Style>
     <Style Selector="ToggleButton.icon:checked PathIcon">
-      <Setter Property="Foreground" Value="White" />
+      <Setter Property="Foreground" Value="{DynamicResource BrandInk}" />
+    </Style>
+    <Style Selector="Button.accent:not(:disabled) /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource ActionFill}" />
+      <Setter Property="Foreground" Value="{DynamicResource BrandInk}" />
+    </Style>
+    <Style Selector="Button.accent:not(:disabled) TextBlock">
+      <Setter Property="Foreground" Value="{DynamicResource BrandInk}" />
+    </Style>
+    <Style Selector="Button.accent:not(:disabled) PathIcon">
+      <Setter Property="Foreground" Value="{DynamicResource BrandInk}" />
+    </Style>
+    <Style Selector="Button.accent:not(:disabled):pointerover /template/ ContentPresenter#PART_ContentPresenter, Button.accent:not(:disabled):pressed /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource ActionFill}" />
+      <Setter Property="Foreground" Value="{DynamicResource BrandInk}" />
+      <Setter Property="Opacity" Value="0.88" />
     </Style>
     <Style Selector="ProgressBar.thin">
       <Setter Property="MinWidth" Value="0" />
-      <Setter Property="MinHeight" Value="5" />
-      <Setter Property="Height" Value="5" />
-      <Setter Property="CornerRadius" Value="3" />
+      <Setter Property="MinHeight" Value="{DynamicResource BarHeight}" />
+      <Setter Property="Height" Value="{DynamicResource BarHeight}" />
+      <Setter Property="CornerRadius" Value="{DynamicResource BarRadius}" />
       <Setter Property="Maximum" Value="100" />
       <Setter Property="Background" Value="{DynamicResource Line}" />
-      <Setter Property="Foreground" Value="{StaticResource Brand}" />
+      <Setter Property="Foreground" Value="{DynamicResource Brand}" />
       <Setter Property="VerticalAlignment" Value="Center" />
     </Style>
     <Style Selector="ProgressBar.thin.memory">

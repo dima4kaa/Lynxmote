@@ -2,7 +2,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:app="using:Lynxmote.App"
         x:Class="Lynxmote.App.TerminalWindow"
-        Icon="/Assets/app.ico"
+        Icon="{DynamicResource AppIcon}"
         Width="960" Height="640" MinWidth="640" MinHeight="420"
         WindowStartupLocation="CenterOwner"
         RequestedThemeVariant="Dark"
@@ -17,15 +17,15 @@
     <Style Selector="TextBox.mono">
       <Setter Property="FontFamily" Value="Cascadia Mono, Consolas, Courier New" />
       <Setter Property="FontSize" Value="13" />
-      <Setter Property="CornerRadius" Value="7" />
+      <Setter Property="CornerRadius" Value="{DynamicResource ControlRadius}" />
     </Style>
     <Style Selector="TextBox.mono:focus /template/ Border#PART_BorderElement">
       <Setter Property="Background" Value="{DynamicResource Bg}" />
-      <Setter Property="BorderBrush" Value="{StaticResource Brand}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource Brand}" />
     </Style>
     <Style Selector="Button.chip">
       <Setter Property="Padding" Value="10,4" />
-      <Setter Property="CornerRadius" Value="7" />
+      <Setter Property="CornerRadius" Value="{DynamicResource ControlRadius}" />
       <Setter Property="FontSize" Value="12" />
       <Setter Property="Background" Value="{DynamicResource Hover}" />
       <Setter Property="Foreground" Value="{DynamicResource Text}" />
@@ -35,7 +35,7 @@
       <Setter Property="Background" Value="{DynamicResource Surface}" />
       <Setter Property="BorderBrush" Value="{DynamicResource Line}" />
       <Setter Property="BorderThickness" Value="1" />
-      <Setter Property="CornerRadius" Value="13" />
+      <Setter Property="CornerRadius" Value="{DynamicResource CardRadius}" />
       <Setter Property="Padding" Value="12,10" />
       <Setter Property="Margin" Value="0,0,0,8" />
     </Style>
@@ -48,7 +48,7 @@
     <!-- Header: also the title bar; the right margin leaves room for the caption buttons -->
     <Border x:Name="TitleBar" DockPanel.Dock="Top" Background="{DynamicResource Surface}" BorderBrush="{DynamicResource Line}" BorderThickness="0,0,0,1" Height="40">
       <DockPanel Margin="16,0,150,0">
-        <Image Source="/Assets/app.ico" DockPanel.Dock="Left" Width="18" Height="18" Margin="0,0,10,0" RenderOptions.BitmapInterpolationMode="HighQuality" />
+        <Image Source="{DynamicResource BrandImage}" DockPanel.Dock="Left" Width="18" Height="18" Margin="0,0,10,0" RenderOptions.BitmapInterpolationMode="HighQuality" />
         <Button x:Name="ClearButton" DockPanel.Dock="Right" Classes="chip" Content="{app:T 'Очистить  Ctrl+L'}" Click="Clear_Click" />
         <Button x:Name="UserButton" DockPanel.Dock="Right" Classes="chip" Margin="0,0,6,0" IsVisible="False"
                 Content="{app:T 'Сменить пользователя'}" Click="ChangeUser_Click" />
@@ -82,8 +82,8 @@
     <Border x:Name="InputBar" DockPanel.Dock="Bottom" Background="{DynamicResource Surface}" BorderBrush="{DynamicResource Line}" BorderThickness="0,1,0,0" Padding="16,10">
       <DockPanel>
         <Button x:Name="StopButton" DockPanel.Dock="Right" Classes="chip" Content="{app:T 'Прервать  Ctrl+C'}" IsVisible="False" Click="Stop_Click" />
-        <TextBlock x:Name="PromptText" DockPanel.Dock="Left" Classes="mono" Foreground="{StaticResource TerminalCursor}" VerticalAlignment="Center" Margin="0,0,10,0" />
-        <TextBox x:Name="Input" Classes="mono" Background="Transparent" BorderThickness="0" Foreground="{DynamicResource Text}" CaretBrush="{StaticResource TerminalCursor}"
+        <TextBlock x:Name="PromptText" DockPanel.Dock="Left" Classes="mono" Foreground="{DynamicResource TerminalCursor}" VerticalAlignment="Center" Margin="0,0,10,0" />
+        <TextBox x:Name="Input" Classes="mono" Background="Transparent" BorderThickness="0" Foreground="{DynamicResource Text}" CaretBrush="{DynamicResource TerminalCursor}"
                  Watermark="{app:T 'Введите команду и нажмите Enter · ↑↓ история'}" KeyDown="Input_KeyDown" IsEnabled="False" />
       </DockPanel>
     </Border>
@@ -113,7 +113,7 @@
                     <TextBlock DockPanel.Dock="Right" FontSize="11" VerticalAlignment="Center" Text="{Binding Footer}"
                                Foreground="{Binding Failed, Converter={x:Static app:TerminalBlock.FooterBrush}}" />
                     <TextBlock Classes="mono" Foreground="{DynamicResource AccentText}" TextWrapping="Wrap">
-                      <Run Text="$ " Foreground="{StaticResource TerminalCursor}" /><Run Text="{Binding Command}" />
+                      <Run Text="$ " Foreground="{DynamicResource TerminalCursor}" /><Run Text="{Binding Command}" />
                     </TextBlock>
                   </DockPanel>
                   <SelectableTextBlock Classes="mono" Foreground="{DynamicResource Text}" TextWrapping="Wrap" Text="{Binding Output}"
@@ -133,7 +133,7 @@
           <TextBox x:Name="AddressBox" IsVisible="False" Watermark="{app:T 'Адрес машины или адрес:порт'}" />
           <TextBox x:Name="UserBox" Text="root" Watermark="{app:T 'Пользователь'}" />
           <TextBox x:Name="PasswordBox" PasswordChar="•" Watermark="{app:T 'Пароль'}" KeyDown="Password_KeyDown" />
-          <Border x:Name="HostKeyPanel" IsVisible="False" Background="{DynamicResource Surface}" CornerRadius="8" Padding="10">
+          <Border x:Name="HostKeyPanel" IsVisible="False" Background="{DynamicResource Surface}" CornerRadius="{DynamicResource ControlRadius}" Padding="10">
             <StackPanel Spacing="6">
               <TextBlock FontSize="12" Foreground="{DynamicResource Text}" TextWrapping="Wrap"
                          Text="{app:T 'Первое подключение к этому серверу. Сверьте отпечаток ключа (на сервере: ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub):'}" />

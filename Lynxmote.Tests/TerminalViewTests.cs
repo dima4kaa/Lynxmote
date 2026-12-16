@@ -18,7 +18,7 @@ public class TerminalViewTests
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
-    public async Task Offline_demo_keeps_real_connections_and_settings_out_of_the_menu(bool offline)
+    public async Task Offline_demo_allows_preferences_but_not_connections_or_diagnostics(bool offline)
     {
         using var session = HeadlessUnitTestSession.StartNew(typeof(TerminalViewTests));
         await session.Dispatch(() =>
@@ -38,7 +38,7 @@ public class TerminalViewTests
                 var items = menu.Items.OfType<MenuItem>().ToArray();
                 Assert.Equal(!offline, items[0].IsEnabled);
                 Assert.True(items[1].IsEnabled);
-                Assert.Equal(!offline, items[3].IsEnabled);
+                Assert.True(items[3].IsEnabled);
                 Assert.Equal(!offline, items[4].IsEnabled);
                 menu.Hide();
             }

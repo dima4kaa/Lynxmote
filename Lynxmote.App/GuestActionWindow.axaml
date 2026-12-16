@@ -1,0 +1,173 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:app="using:Lynxmote.App"
+        x:Class="Lynxmote.App.GuestActionWindow"
+        Icon="{DynamicResource AppIcon}" Width="616" MaxHeight="710" SizeToContent="Height"
+        CanResize="False" ShowInTaskbar="False" WindowStartupLocation="CenterOwner"
+        Background="{DynamicResource Surface}">
+  <Window.Styles>
+    <StyleInclude Source="avares://Lynxmote.App/GuestFormStyles.axaml" />
+    <Style Selector="Button.danger:not(:disabled)">
+      <Setter Property="Background" Value="#B42C3E" />
+      <Setter Property="Foreground" Value="White" />
+    </Style>
+    <Style Selector="Button.danger:not(:disabled):pointerover /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="#C9364B" />
+      <Setter Property="Foreground" Value="White" />
+    </Style>
+  </Window.Styles>
+  <DockPanel>
+    <Border DockPanel.Dock="Top" BorderBrush="{DynamicResource Line}" BorderThickness="0,0,0,1" Padding="24,18,18,16">
+      <DockPanel>
+        <Button x:Name="CloseButton" DockPanel.Dock="Right" Classes="icon" Click="Cancel_Click"
+                AutomationProperties.Name="{app:T 'Закрыть'}" ToolTip.Tip="{app:T 'Закрыть'}">
+          <PathIcon Data="{StaticResource IconClose}" Width="13" Height="13" />
+        </Button>
+        <Button x:Name="ReloadButton" DockPanel.Dock="Right" Classes="icon" Click="Reload_Click"
+                Margin="0,0,8,0" FontSize="12" Foreground="{DynamicResource AccentText}"
+                Content="{app:T 'Обновить'}" ToolTip.Tip="{app:T 'Загрузить настройки заново и сбросить изменения в форме'}" />
+        <StackPanel Spacing="4">
+          <TextBlock x:Name="Heading" FontSize="19" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+          <TextBlock x:Name="Destination" Classes="hint" />
+        </StackPanel>
+      </DockPanel>
+    </Border>
+
+    <Border DockPanel.Dock="Bottom" Background="{DynamicResource Bg}" BorderBrush="{DynamicResource Line}"
+            BorderThickness="0,1,0,0" Padding="24,15">
+      <StackPanel Spacing="10">
+        <ScrollViewer x:Name="ErrorArea" IsVisible="False" MaxHeight="82" HorizontalScrollBarVisibility="Disabled">
+          <SelectableTextBlock x:Name="ErrorText" TextWrapping="Wrap" FontSize="13" Foreground="{DynamicResource CriticalText}" />
+        </ScrollViewer>
+        <DockPanel>
+          <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="9" Margin="12,0,0,0">
+            <Button x:Name="CancelButton" Content="{app:T 'Отмена'}" Click="Cancel_Click" IsCancel="True"
+                    Padding="16,7" CornerRadius="{DynamicResource ControlRadius}" />
+            <Button x:Name="SubmitButton" Click="Submit_Click" Padding="18,7" CornerRadius="{DynamicResource ControlRadius}"
+                    FontWeight="SemiBold" IsEnabled="False" />
+          </StackPanel>
+          <TextBlock x:Name="StatusText" Classes="hint" VerticalAlignment="Center" />
+        </DockPanel>
+      </StackPanel>
+    </Border>
+
+    <ScrollViewer HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
+      <StackPanel Margin="24,20" Spacing="16">
+        <StackPanel x:Name="TemplatePanel" IsVisible="False">
+          <TextBlock Text="{app:T 'Шаблон Proxmox'}" Classes="label" />
+          <ComboBox x:Name="SourceBox" AutomationProperties.Name="{app:T 'Шаблон Proxmox'}" />
+        </StackPanel>
+        <StackPanel x:Name="GuestPanel" IsVisible="False" Spacing="16">
+          <Grid x:Name="GuestSummary" ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10">
+            <Border Background="{DynamicResource Selected}" Padding="9,4" CornerRadius="6">
+              <TextBlock x:Name="KindText" Foreground="{DynamicResource AccentText}" FontSize="12" FontWeight="SemiBold" />
+            </Border>
+            <TextBlock x:Name="GuestName" Grid.Column="1" VerticalAlignment="Center" FontWeight="SemiBold" FontSize="15"
+                       TextTrimming="CharacterEllipsis" />
+            <TextBlock x:Name="StateText" Grid.Column="2" Classes="hint" VerticalAlignment="Center" />
+          </Grid>
+          <StackPanel x:Name="EditPanel" IsVisible="False" Spacing="15">
+            <Grid ColumnDefinitions="*,170" ColumnSpacing="14">
+              <StackPanel>
+                <TextBlock Classes="label" Text="{app:T 'Имя'}" />
+                <TextBox x:Name="NameBox" AutomationProperties.Name="{app:T 'Имя'}" />
+              </StackPanel>
+              <StackPanel Grid.Column="1">
+                <TextBlock x:Name="CoresLabel" Classes="label" Text="{app:T 'Ядра CPU'}" />
+                <TextBox x:Name="CoresBox" AutomationProperties.Name="{app:T 'Ядра CPU'}" />
+              </StackPanel>
+            </Grid>
+            <Grid x:Name="MemoryGrid" ColumnDefinitions="*,*" RowDefinitions="Auto,Auto" ColumnSpacing="14">
+              <StackPanel>
+                <TextBlock Classes="label" Text="{app:T 'Память, МиБ'}" />
+                <TextBox x:Name="MemoryBox" AutomationProperties.Name="{app:T 'Память, МиБ'}" />
+              </StackPanel>
+              <StackPanel Grid.Column="1" x:Name="SwapPanel">
+                <TextBlock Classes="label" Text="{app:T 'Подкачка, МиБ'}" />
+                <TextBox x:Name="SwapBox" AutomationProperties.Name="{app:T 'Подкачка, МиБ'}" />
+              </StackPanel>
+              <CheckBox Grid.Column="1" x:Name="BootBox" Content="{app:T 'Запуск при старте ноды'}" FontSize="13"
+                        VerticalAlignment="Bottom" />
+            </Grid>
+            <Border Height="1" Background="{DynamicResource Line}" />
+            <StackPanel x:Name="NetworkPanel" Spacing="14">
+              <Grid ColumnDefinitions="120,*,104" ColumnSpacing="12">
+                <StackPanel>
+                  <TextBlock Classes="label" Text="{app:T 'Адаптер'}" />
+                  <ComboBox x:Name="AdapterBox" AutomationProperties.Name="{app:T 'Адаптер'}" />
+                </StackPanel>
+                <StackPanel Grid.Column="1">
+                  <TextBlock Classes="label" Text="{app:T 'Сетевой мост'}" />
+                  <ComboBox x:Name="BridgeBox" AutomationProperties.Name="{app:T 'Сетевой мост'}" />
+                </StackPanel>
+                <StackPanel Grid.Column="2">
+                  <TextBlock Classes="label" Text="VLAN" />
+                  <TextBox x:Name="VlanBox" AutomationProperties.Name="VLAN" Watermark="{app:T 'Без тега'}" />
+                </StackPanel>
+              </Grid>
+              <Grid x:Name="IpPanel" ColumnDefinitions="*,*" ColumnSpacing="14">
+                <StackPanel>
+                  <TextBlock Classes="label" Text="{app:T 'IPv4 с префиксом или DHCP'}" />
+                  <TextBox x:Name="IpBox" AutomationProperties.Name="IPv4" Watermark="dhcp" />
+                </StackPanel>
+                <StackPanel Grid.Column="1">
+                  <TextBlock Classes="label" Text="{app:T 'Шлюз IPv4'}" />
+                  <TextBox x:Name="GatewayBox" AutomationProperties.Name="{app:T 'Шлюз IPv4'}" Watermark="192.168.1.1" />
+                </StackPanel>
+              </Grid>
+            </StackPanel>
+            <TextBlock x:Name="EditHint" Classes="hint" />
+          </StackPanel>
+
+          <StackPanel x:Name="ResizePanel" IsVisible="False" Spacing="14">
+            <StackPanel>
+              <TextBlock Classes="label" Text="{app:T 'Диск'}" />
+              <ComboBox x:Name="DiskBox" AutomationProperties.Name="{app:T 'Диск'}" />
+            </StackPanel>
+            <StackPanel Spacing="6">
+              <TextBlock Classes="label" Text="{app:T 'Итоговый размер, ГиБ'}" />
+              <TextBox x:Name="SizeBox" AutomationProperties.Name="{app:T 'Итоговый размер, ГиБ'}" />
+              <TextBlock x:Name="SizeHint" Classes="hint" />
+            </StackPanel>
+            <TextBlock x:Name="SizeWarning" Classes="hint" Foreground="{DynamicResource WarningText}"
+                       Text="{app:T 'Уменьшить диск обратно нельзя. Внутри VM может понадобиться расширить раздел и файловую систему.'}" />
+          </StackPanel>
+
+          <StackPanel x:Name="ClonePanel" IsVisible="False" Spacing="15">
+            <Grid ColumnDefinitions="140,*" ColumnSpacing="14">
+              <StackPanel>
+                <TextBlock Classes="label" Text="{app:T 'Новый ID'}" />
+                <TextBox x:Name="NewIdBox" AutomationProperties.Name="{app:T 'Новый ID'}" />
+              </StackPanel>
+              <StackPanel Grid.Column="1">
+                <TextBlock Classes="label" Text="{app:T 'Имя копии'}" />
+                <TextBox x:Name="CloneNameBox" AutomationProperties.Name="{app:T 'Имя копии'}" />
+              </StackPanel>
+            </Grid>
+            <StackPanel x:Name="SnapshotPanel">
+              <TextBlock Classes="label" Text="{app:T 'Состояние источника'}" />
+              <ComboBox x:Name="SnapshotBox" AutomationProperties.Name="{app:T 'Состояние источника'}" />
+            </StackPanel>
+            <StackPanel>
+              <TextBlock Classes="label" Text="{app:T 'Хранилище копии'}" />
+              <ComboBox x:Name="StorageBox" AutomationProperties.Name="{app:T 'Хранилище копии'}" />
+            </StackPanel>
+            <StackPanel Spacing="6">
+              <CheckBox x:Name="LinkedBox" Content="{app:T 'Связанная копия'}" FontSize="13" />
+              <TextBlock x:Name="CloneHint" Classes="hint" />
+              <TextBlock Classes="hint" Text="{app:T 'Перед первым запуском проверьте статические IP-адреса копии.'}" />
+            </StackPanel>
+          </StackPanel>
+
+          <StackPanel x:Name="DeletePanel" IsVisible="False" Spacing="16">
+            <TextBlock x:Name="DeletionWarning" Classes="hint" Foreground="{DynamicResource WarningText}" />
+            <StackPanel x:Name="ConfirmPanel">
+              <TextBlock x:Name="ConfirmLabel" Classes="label" />
+              <TextBox x:Name="ConfirmBox" AutomationProperties.Name="{app:T 'Подтверждение удаления по ID'}" />
+            </StackPanel>
+          </StackPanel>
+        </StackPanel>
+      </StackPanel>
+    </ScrollViewer>
+  </DockPanel>
+</Window>

@@ -81,6 +81,7 @@ public sealed class AppSettings
 
     public bool Demo { get; set; }
     public string Theme { get; set; } = "Dark";
+    public string Appearance { get; set; } = "Graphite";
     public bool InspectorOpen { get; set; } = true;
     public bool NodesCollapsed { get; set; }
     public bool CloseToTray { get; set; } = true;

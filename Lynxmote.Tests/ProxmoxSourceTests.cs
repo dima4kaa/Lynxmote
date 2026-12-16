@@ -57,7 +57,8 @@ sealed class FakeProxmox : IAsyncDisposable
 
     /// <param name="agent">Whether VM 100 runs qemu-guest-agent; without it Proxmox answers 500.</param>
     public static async Task<FakeProxmox> StartAsync(bool rights = true, bool agent = true, string ostype = "l26",
-        string ipconfig = "ip=dhcp", bool allowConfig = true)
+        string ipconfig = "ip=dhcp", bool allowConfig = true, Action<WebApplication>? extraRoutes = null,
+        Func<string>? resourceJson = null)
     {
         using var key = RSA.Create(2048);
         var req = new CertificateRequest("CN=pve", key, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
@@ -81,7 +82,8 @@ sealed class FakeProxmox : IAsyncDisposable
             }
             await next();
         });
-        app.MapGet("/api2/json/cluster/resources", () => Results.Text(rights ? Resources : ResourcesWithoutRights, "application/json"));
+        app.MapGet("/api2/json/cluster/resources", () =>
+            Results.Text(resourceJson?.Invoke() ?? (rights ? Resources : ResourcesWithoutRights), "application/json"));
         app.MapGet("/api2/json/nodes/pve/qemu/100/agent/get-fsinfo", () => agent
             ? Results.Text(FsInfo, "application/json")
             : Results.Problem("No QEMU guest agent configured", statusCode: 500));
@@ -103,6 +105,7 @@ sealed class FakeProxmox : IAsyncDisposable
             return Results.Json(new { data = "UPID:pve:00001234:task" });
         });
 
+        extraRoutes?.Invoke(app);
         await app.StartAsync();
         var url = app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.First();
         return new FakeProxmox(app, cert, url, posts) { Requests = requests };

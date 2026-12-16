@@ -1,6 +1,8 @@
+using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Interactivity;
 using Avalonia.Platform.Storage;
+using Avalonia.Styling;
 using Lynxmote.Core;
 
 namespace Lynxmote.App;
@@ -8,6 +10,10 @@ namespace Lynxmote.App;
 public partial class SettingsWindow : Window
 {
     readonly MainViewModel? _vm;
+    readonly App _app = (App)Application.Current!;
+    readonly ThemeVariant? _originalTheme;
+    readonly string? _originalDesign;
+    bool _saved;
 
     public SettingsWindow()
     {
@@ -18,6 +24,15 @@ public partial class SettingsWindow : Window
     public SettingsWindow(MainViewModel vm, bool trayAvailable = true) : this()
     {
         _vm = vm;
+        _originalTheme = _app.RequestedThemeVariant;
+        _originalDesign = _app.CurrentDesign.Id;
+        ConnectionsSection.IsVisible = LanguageSection.IsVisible = !vm.DemoOnly;
+        DemoHint.IsVisible = vm.DemoOnly;
+        (vm.Theme == "Light" ? LightChoice : DarkChoice).IsChecked = true;
+        UpdateSamples(IsLight);
+        (vm.Appearance switch { "Mint" => MintChoice, "Pixel" => PixelChoice, _ => GraphiteChoice }).IsChecked = true;
+        foreach (var choice in new[] { GraphiteChoice, MintChoice, PixelChoice, LightChoice, DarkChoice })
+            choice.IsCheckedChanged += Preview_Changed;
         CloseToTrayBox.IsChecked = vm.CloseToTray;
         NotificationsBox.IsChecked = vm.DesktopNotifications;
         CloseToTrayBox.IsEnabled = NotificationsBox.IsEnabled = trayAvailable;
@@ -29,19 +44,50 @@ public partial class SettingsWindow : Window
         (CpuBox.Value, TempBox.Value, DiskBox.Value) = ((decimal)t.CpuPct, (decimal)t.TempC, (decimal)t.DiskPct);
     }
 
+    string SelectedDesign => MintChoice.IsChecked == true ? "Mint" : PixelChoice.IsChecked == true ? "Pixel" : "Graphite";
+    bool IsLight => LightChoice.IsChecked == true;
+
+    void UpdateSamples(bool light)
+    {
+        GraphiteChoice.Content = _app.Designs[0].Preview(light);
+        MintChoice.Content = _app.Designs[1].Preview(light);
+        PixelChoice.Content = _app.Designs[2].Preview(light);
+    }
+
+    void Preview_Changed(object? sender, RoutedEventArgs e)
+    {
+        // The previous radio button may still report IsChecked until this event returns.
+        if (sender is not RadioButton { IsChecked: true } choice) return;
+        if (choice == LightChoice || choice == DarkChoice)
+        {
+            _app.RequestedThemeVariant = choice == LightChoice ? ThemeVariant.Light : ThemeVariant.Dark;
+            UpdateSamples(choice == LightChoice);
+        }
+        else _app.SetDesign(choice == MintChoice ? "Mint" : choice == PixelChoice ? "Pixel" : "Graphite");
+    }
+
+    protected override void OnClosed(EventArgs e)
+    {
+        if (!_saved && _originalDesign is not null)
+        {
+            _app.SetDesign(_originalDesign);
+            _app.RequestedThemeVariant = _originalTheme;
+        }
+        base.OnClosed(e);
+    }
+
     void Cancel_Click(object? sender, RoutedEventArgs e) => Close();
 
     void Language_Changed(object? sender, SelectionChangedEventArgs e)
     {
         if (_vm is null) return;
-        var language = LanguageBox.SelectedIndex == 1 ? "en" : "ru";
-        _vm.Language = language;
         // Texts are built once at startup, so a switch needs a restart.
-        RestartButton.IsVisible = LanguageHint.IsVisible = (language == "en") != L.English;
+        RestartButton.IsVisible = LanguageHint.IsVisible = (LanguageBox.SelectedIndex == 1) != L.English;
     }
 
     void Restart_Click(object? sender, RoutedEventArgs e)
     {
+        if (_vm is not { DemoOnly: false } || !Save()) return;
         Program.RestartRequested = true;
         (Avalonia.Application.Current?.ApplicationLifetime as Avalonia.Controls.ApplicationLifetimes.IClassicDesktopStyleApplicationLifetime)?.Shutdown();
     }
@@ -50,7 +96,7 @@ public partial class SettingsWindow : Window
 
     async void Export_Click(object? sender, RoutedEventArgs e)
     {
-        if (_vm is null) return;
+        if (_vm is not { DemoOnly: false }) return;
         var file = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
         {
             Title = L.T("Экспорт списка серверов"), SuggestedFileName = "lynxmote-servers.json",
@@ -65,7 +111,7 @@ public partial class SettingsWindow : Window
 
     async void Import_Click(object? sender, RoutedEventArgs e)
     {
-        if (_vm is null) return;
+        if (_vm is not { DemoOnly: false }) return;
         var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
         {
             Title = L.T("Импорт списка серверов"), FileTypeFilter = [JsonFile],
@@ -101,9 +147,26 @@ public partial class SettingsWindow : Window
 
     void Save_Click(object? sender, RoutedEventArgs e)
     {
-        _vm?.SavePreferences(Read(CpuBox, TempBox, DiskBox),
-            CloseToTrayBox.IsChecked == true, NotificationsBox.IsChecked == true);
-        Close();
+        if (Save()) Close();
+    }
+
+    bool Save()
+    {
+        if (_vm is null) return false;
+        try
+        {
+            _vm.SavePreferences(Read(CpuBox, TempBox, DiskBox),
+                CloseToTrayBox.IsChecked == true, NotificationsBox.IsChecked == true,
+                SelectedDesign, IsLight ? "Light" : "Dark", LanguageBox.SelectedIndex == 1 ? "en" : "ru");
+            _saved = true;
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            SaveError.Text = L.F("Не удалось сохранить настройки. {0}", ex.Message);
+            SaveError.IsVisible = true;
+            return false;
+        }
     }
 
     /// <summary>Reads the boxes' text: NumericUpDown only commits typed digits on Enter or focus loss.</summary>

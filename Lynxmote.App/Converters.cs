@@ -12,7 +12,7 @@ public static class Converters
     static readonly IBrush Green = new SolidColorBrush(Color.Parse("#22C55E"));
     static readonly IBrush Amber = new SolidColorBrush(Color.Parse("#F59E0B"));
     static readonly IBrush Red = new SolidColorBrush(Color.Parse("#EF4444"));
-    static readonly IBrush Accent = new SolidColorBrush(Color.Parse("#6A87FF"));
+    static IBrush Accent => Application.Current is App app ? app.BrandBrush : Brushes.RoyalBlue;
     static readonly IBrush Gray = new SolidColorBrush(Color.Parse("#8A90A0"));
 
     public static readonly FuncValueConverter<bool, IBrush> StatusBrush = new(ok => ok ? Green : Red);

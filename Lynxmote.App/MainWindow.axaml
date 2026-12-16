@@ -4,7 +4,7 @@
         xmlns:core="using:Lynxmote.Core"
         x:Class="Lynxmote.App.MainWindow"
         x:DataType="app:MainViewModel"
-        Title="Lynxmote" Icon="/Assets/app.ico"
+        Title="Lynxmote" Icon="{DynamicResource AppIcon}"
         Width="1440" Height="860" MinWidth="960" MinHeight="560"
         WindowStartupLocation="CenterScreen" WindowState="Maximized"
         ExtendClientAreaToDecorationsHint="True" ExtendClientAreaTitleBarHeightHint="48"
@@ -30,7 +30,7 @@
     </Style>
     <Style Selector="TextBox.search">
       <Setter Property="MinHeight" Value="32" />
-      <Setter Property="CornerRadius" Value="8" />
+      <Setter Property="CornerRadius" Value="{DynamicResource ControlRadius}" />
       <Setter Property="Padding" Value="6,6,10,6" />
       <Setter Property="FontSize" Value="13" />
       <Setter Property="Background" Value="{DynamicResource Bg}" />
@@ -39,7 +39,7 @@
 
     <!-- table -->
     <Style Selector="DataGrid">
-      <Setter Property="Background" Value="{DynamicResource Surface}" />
+      <Setter Property="Background" Value="{DynamicResource TableBackground}" />
       <Setter Property="HorizontalGridLinesBrush" Value="{DynamicResource Line}" />
       <Setter Property="FontSize" Value="13" />
     </Style>
@@ -55,7 +55,7 @@
       <Setter Property="Foreground" Value="{DynamicResource Text}" />
     </Style>
     <Style Selector="DataGridRow:selected Border.statusCell">
-      <Setter Property="BorderBrush" Value="{StaticResource Brand}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource Brand}" />
     </Style>
     <Style Selector="DataGridRow:pointerover /template/ Rectangle#BackgroundRectangle">
       <Setter Property="Fill" Value="{DynamicResource Hover}" />
@@ -116,7 +116,7 @@
       <Setter Property="MinWidth" Value="250" />
       <Setter Property="Margin" Value="5,0" />
       <Setter Property="Padding" Value="13,10" />
-      <Setter Property="CornerRadius" Value="13" />
+      <Setter Property="CornerRadius" Value="{DynamicResource CardRadius}" />
       <Setter Property="Background" Value="{DynamicResource Surface}" />
       <Setter Property="BorderThickness" Value="1" />
       <Setter Property="Cursor" Value="Hand" />
@@ -129,11 +129,11 @@
     </Style>
     <Style Selector="Border.node.active, Border.chip.active">
       <Setter Property="Background" Value="{DynamicResource Selected}" />
-      <Setter Property="BorderBrush" Value="{StaticResource Brand}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource Brand}" />
     </Style>
 
     <Style Selector="Border.pill">
-      <Setter Property="CornerRadius" Value="10" />
+      <Setter Property="CornerRadius" Value="{DynamicResource PillRadius}" />
       <Setter Property="Padding" Value="8,2" />
     </Style>
 
@@ -150,7 +150,7 @@
       <Setter Property="HorizontalAlignment" Value="Stretch" />
       <Setter Property="HorizontalContentAlignment" Value="Left" />
       <Setter Property="Padding" Value="12,6" />
-      <Setter Property="CornerRadius" Value="8" />
+      <Setter Property="CornerRadius" Value="{DynamicResource ControlRadius}" />
     </Style>
     <Style Selector="Button.inspector:not(.accent)">
       <Setter Property="Background" Value="{DynamicResource Surface}" />
@@ -160,14 +160,14 @@
     </Style>
     <Style Selector="Button.inspector:not(.accent):pointerover /template/ ContentPresenter#PART_ContentPresenter">
       <Setter Property="Background" Value="{DynamicResource Hover}" />
-      <Setter Property="BorderBrush" Value="{StaticResource Brand}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource Brand}" />
     </Style>
 
     <!-- widgets -->
     <Style Selector="Border.widget">
       <Setter Property="Width" Value="250" />
       <Setter Property="Padding" Value="12,10" />
-      <Setter Property="CornerRadius" Value="13" />
+      <Setter Property="CornerRadius" Value="{DynamicResource CardRadius}" />
       <Setter Property="Background" Value="{DynamicResource Surface}" />
       <Setter Property="BorderBrush" Value="{DynamicResource Line}" />
       <Setter Property="BorderThickness" Value="1" />
@@ -179,6 +179,9 @@
       <Setter Property="Foreground" Value="{DynamicResource Muted}" />
       <Setter Property="FontSize" Value="12" />
       <Setter Property="VerticalAlignment" Value="Center" />
+    </Style>
+    <Style Selector="TextBlock.metric, TextBlock.v">
+      <Setter Property="FontFamily" Value="{DynamicResource MetricFont}" />
     </Style>
     <Style Selector="TextBlock.v">
       <Setter Property="FontSize" Value="12" />
@@ -197,7 +200,7 @@
         <!-- App menu, like DaVinci Resolve: click the name -->
         <Button x:Name="AppMenu" DockPanel.Dock="Left" Classes="icon" Padding="6,5" VerticalAlignment="Center">
           <StackPanel Orientation="Horizontal" Spacing="8">
-            <Image Source="/Assets/app.ico" Width="22" Height="22" RenderOptions.BitmapInterpolationMode="HighQuality" />
+            <Image Source="{DynamicResource BrandImage}" Width="22" Height="22" RenderOptions.BitmapInterpolationMode="HighQuality" />
             <TextBlock Text="Lynxmote" FontWeight="SemiBold" FontSize="14" VerticalAlignment="Center" />
             <PathIcon Data="{StaticResource IconChevronDown}" Width="10" Height="10" Foreground="{DynamicResource Muted}" />
           </StackPanel>
@@ -207,7 +210,7 @@
               <MenuItem Header="{app:T 'Открыть демо-кластер'}" Click="OpenDemo" />
               <Separator />
               <MenuItem Header="{app:T 'Виджеты…'}" Click="OpenWidgets" />
-              <MenuItem Header="{app:T 'Настройки…'}" Click="OpenSettings" IsEnabled="{Binding !DemoOnly}" />
+              <MenuItem x:Name="SettingsItem" Header="{app:T 'Настройки…'}" Click="OpenSettings" />
               <MenuItem Header="{app:T 'Журнал диагностики'}" Click="OpenLog" IsEnabled="{Binding !DemoOnly}" />
               <Separator />
               <MenuItem x:Name="ToTrayItem" Header="{app:T 'Свернуть в трей'}" Click="ToTray_Click" IsVisible="False" />
@@ -225,6 +228,23 @@
         </TextBox>
 
         <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+          <Button x:Name="CreateButton" Classes="accent" IsVisible="{Binding HasSources}"
+                  Margin="0,0,8,0" Padding="11,5" CornerRadius="{DynamicResource ControlRadius}" VerticalAlignment="Center"
+                  AutomationProperties.Name="{app:T 'Создать'}">
+            <StackPanel Orientation="Horizontal" Spacing="7">
+              <PathIcon Data="{StaticResource IconPlus}" Width="12" Height="12" />
+              <TextBlock Text="{app:T 'Создать'}" FontSize="13" FontWeight="SemiBold" VerticalAlignment="Center" />
+              <PathIcon Data="{StaticResource IconChevronDown}" Width="10" Height="10" />
+            </StackPanel>
+            <Button.Flyout>
+              <MenuFlyout Placement="BottomEdgeAlignedLeft">
+                <MenuItem x:Name="CreateVmItem" Header="{app:T 'Виртуальная машина (VM)…'}" Click="CreateVm_Click" />
+                <MenuItem x:Name="CreateLxcItem" Header="{app:T 'Контейнер (LXC)…'}" Click="CreateLxc_Click" />
+                <Separator />
+                <MenuItem x:Name="CreateTemplateItem" Header="{app:T 'Из шаблона VM или LXC…'}" Click="CreateTemplate_Click" />
+              </MenuFlyout>
+            </Button.Flyout>
+          </Button>
           <ToggleButton Classes="icon" IsChecked="{Binding OnlyProblems}" ToolTip.Tip="{app:T 'Показать только проблемные'}">
             <StackPanel Orientation="Horizontal" Spacing="6">
               <PathIcon Data="{StaticResource IconWarning}" Width="14" Height="14" Foreground="{DynamicResource WarningText}" />
@@ -241,7 +261,7 @@
           <ToggleButton Classes="icon" IsChecked="{Binding IsLogOpen}" ToolTip.Tip="{app:T 'Журнал событий'}">
             <PathIcon Data="{StaticResource IconBell}" Width="15" Height="15" />
           </ToggleButton>
-          <Button Classes="icon" Click="ToggleTheme" ToolTip.Tip="{app:T 'Светлая / тёмная тема'}">
+          <Button x:Name="ThemeButton" Classes="icon" Click="ToggleTheme" ToolTip.Tip="{app:T 'Светлая / тёмная тема'}">
             <PathIcon Data="{DynamicResource IconTheme}" Width="16" Height="16" />
           </Button>
         </StackPanel>
@@ -377,7 +397,7 @@
                     <TextBlock DockPanel.Dock="Right" Classes="muted" FontSize="11" VerticalAlignment="Center" Text="{Binding GuestsText}" />
                     <Ellipse Width="8" Height="8" Margin="0,0,8,0" VerticalAlignment="Center"
                              Fill="{Binding Health, Converter={x:Static app:Converters.HealthDot}}" />
-                    <TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Name}" />
+                    <TextBlock Classes="metric" Text="{Binding Name}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Name}" />
                   </DockPanel>
                   <Grid ColumnDefinitions="40,*,54" RowDefinitions="21,21,21">
                     <TextBlock Classes="k" Text="CPU" />
@@ -540,9 +560,13 @@
 
                       <StackPanel Spacing="6">
                         <Button Classes="inspector" IsVisible="{Binding Agentless}" Content="{app:T 'Вход по SSH…'}" Click="Login_Click" />
+                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6" IsVisible="{Binding IsGuest}" IsEnabled="{Binding !Stale}">
+                          <Button Classes="inspector" Content="{app:T 'Изменить…'}" Click="InspectorEdit_Click" />
+                          <Button Grid.Column="1" Classes="inspector" Content="{app:T 'Ещё ▾'}" Click="InspectorMore_Click" />
+                        </Grid>
                         <Button Classes="inspector accent" HorizontalContentAlignment="Center" Click="InspectorTerminal_Click">
                           <StackPanel Orientation="Horizontal" Spacing="8">
-                            <PathIcon Data="{StaticResource IconTerminal}" Width="14" Height="14" Foreground="White" />
+                            <PathIcon Data="{StaticResource IconTerminal}" Width="14" Height="14" Foreground="{DynamicResource BrandInk}" />
                             <TextBlock Text="{app:T 'Терминал'}" FontWeight="SemiBold" />
                           </StackPanel>
                         </Button>
@@ -580,6 +604,12 @@
               <MenuItem x:Name="StopItem" Header="{app:T 'Остановить…'}" Click="Stop_Click" />
               <MenuItem x:Name="SnapshotItem" Header="{app:T 'Создать снапшот'}" Click="Snapshot_Click" />
               <Separator x:Name="PowerSeparator" />
+              <MenuItem x:Name="EditItem" Header="{app:T 'Изменить…'}" Click="Edit_Click" />
+              <MenuItem x:Name="ResizeItem" Header="{app:T 'Увеличить диск…'}" Click="Resize_Click" />
+              <MenuItem x:Name="CloneItem" Header="{app:T 'Клонировать…'}" Click="Clone_Click" />
+              <MenuItem x:Name="DeleteGuestItem" Header="{app:T 'Удалить…'}" Click="DeleteGuest_Click"
+                        Foreground="{DynamicResource CriticalText}" />
+              <Separator x:Name="ManageSeparator" />
               <MenuItem x:Name="SectionMenu" Header="{app:T 'Переместить в раздел'}" />
               <MenuItem x:Name="MoveMenu" Header="{app:T 'Переместить во вкладку'}" />
               <MenuItem Header="{app:T 'Добавить виджет'}" Click="AddWidget_Click" />
@@ -635,7 +665,7 @@
               <DataGridTemplateColumn.CellTemplate>
                 <DataTemplate x:DataType="app:ResourceRow">
                   <Grid ColumnDefinitions="51,*" Margin="12,0" VerticalAlignment="Center">
-                    <TextBlock Text="{Binding CpuText}" ToolTip.Tip="{Binding CpuSource}" />
+                    <TextBlock Classes="metric" Text="{Binding CpuText}" ToolTip.Tip="{Binding CpuSource}" />
                     <app:Sparkline Grid.Column="1" Height="18" Values="{Binding CpuRecent}" Capacity="60"
                                    Stroke="{Binding Cpu, Converter={x:Static app:Converters.LoadBrush}}" />
                   </Grid>
@@ -647,7 +677,7 @@
               <DataGridTemplateColumn.CellTemplate>
                 <DataTemplate x:DataType="app:ResourceRow">
                   <Grid ColumnDefinitions="51,*" Margin="12,0" Background="Transparent" ToolTip.Tip="{Binding MemText}">
-                    <TextBlock Text="{Binding MemPctText}" ToolTip.Tip="{Binding MemSource}" />
+                    <TextBlock Classes="metric" Text="{Binding MemPctText}" ToolTip.Tip="{Binding MemSource}" />
                     <ProgressBar Grid.Column="1" Classes="thin memory" Value="{Binding MemPct, TargetNullValue=0}"
                                  Classes.high="{Binding MemPct, Converter={x:Static app:Converters.HighLoad}}" />
                   </Grid>
@@ -659,7 +689,7 @@
               <DataGridTemplateColumn.CellTemplate>
                 <DataTemplate x:DataType="app:ResourceRow">
                   <Grid ColumnDefinitions="51,*" Margin="12,0" Background="Transparent" ToolTip.Tip="{Binding DiskText}">
-                    <TextBlock Text="{Binding DiskPctText}" />
+                    <TextBlock Classes="metric" Text="{Binding DiskPctText}" />
                     <ProgressBar Grid.Column="1" Classes="thin disk" Value="{Binding DiskPct, TargetNullValue=0}" IsVisible="{Binding !NeedsLogin}"
                                  Classes.high="{Binding DiskPct, Converter={x:Static app:Converters.HighLoad}}" />
                     <Button Grid.Column="1" Classes="login" Content="{app:T 'войти'}" IsVisible="{Binding NeedsLogin}" Click="Login_Click"
@@ -672,7 +702,7 @@
             <DataGridTemplateColumn Header="{app:T 'Сеть'}" SortMemberPath="NetTotal" Width="198" MinWidth="184">
               <DataGridTemplateColumn.CellTemplate>
                 <DataTemplate x:DataType="app:ResourceRow">
-                  <TextBlock Classes="muted" Text="{Binding NetText}" FontSize="12" Margin="12,0,6,0"
+                  <TextBlock Classes="muted metric" Text="{Binding NetText}" FontSize="12" Margin="12,0,6,0"
                              TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding NetText}" />
                 </DataTemplate>
               </DataGridTemplateColumn.CellTemplate>
@@ -681,7 +711,7 @@
             <DataGridTemplateColumn Header="{app:T 'Аптайм'}" SortMemberPath="Uptime" Width="110" MinWidth="106">
               <DataGridTemplateColumn.CellTemplate>
                 <DataTemplate x:DataType="app:ResourceRow">
-                  <TextBlock Classes="muted" Text="{Binding UptimeText}" Margin="12,0" />
+                  <TextBlock Classes="muted metric" Text="{Binding UptimeText}" Margin="12,0" />
                 </DataTemplate>
               </DataGridTemplateColumn.CellTemplate>
             </DataGridTemplateColumn>
@@ -755,7 +785,7 @@
                             IsEnabled="{Binding !CommandBusy}" Click="WidgetRun_Click" />
                     <TextBlock Classes="k" TextTrimming="CharacterEllipsis" Text="{Binding Row.Name, FallbackValue='—'}" />
                   </DockPanel>
-                  <Border Background="{DynamicResource Bg}" CornerRadius="8" Padding="8,6">
+                  <Border Background="{DynamicResource Bg}" CornerRadius="{DynamicResource ControlRadius}" Padding="8,6">
                     <StackPanel Spacing="4">
                       <TextBlock FontFamily="Cascadia Mono, Consolas, Courier New" FontSize="11" Foreground="{DynamicResource AccentText}"
                                  Text="{Binding Config.Command, StringFormat='$ {0}'}" TextTrimming="CharacterEllipsis" />
@@ -820,8 +850,8 @@
         <TextBlock Text="{app:T 'Нет подключённых серверов'}" FontSize="20" FontWeight="SemiBold" HorizontalAlignment="Center" />
         <TextBlock Classes="muted" Text="{app:T 'Подключите Proxmox по API-токену или откройте демо-кластер'}" HorizontalAlignment="Center" />
         <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Center" Margin="0,10,0,0">
-          <Button Classes="accent" Content="{app:T 'Подключить сервер'}" Click="ConnectServer" IsVisible="{Binding !DemoOnly}" Padding="16,8" CornerRadius="8" />
-          <Button Content="{app:T 'Открыть демо'}" Click="OpenDemo" Padding="16,8" CornerRadius="8" />
+          <Button Classes="accent" Content="{app:T 'Подключить сервер'}" Click="ConnectServer" IsVisible="{Binding !DemoOnly}" Padding="16,8" CornerRadius="{DynamicResource ControlRadius}" />
+          <Button Content="{app:T 'Открыть демо'}" Click="OpenDemo" Padding="16,8" CornerRadius="{DynamicResource ControlRadius}" />
         </StackPanel>
       </StackPanel>
     </Panel>

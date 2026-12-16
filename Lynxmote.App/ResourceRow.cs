@@ -15,6 +15,18 @@ public partial class ResourceRow(string key, string sourceKey, string localId) :
     public string SourceKey { get; } = sourceKey;
     public string LocalId { get; } = localId;
     public bool IsGuest => !IsNode;
+    public GuestTarget? GuestTarget => LocalId.Split('/') is [var type, var number] && type is "qemu" or "lxc" && int.TryParse(number, out var id)
+        ? new(Node, type == "lxc" ? ResourceKind.Container : ResourceKind.Vm, id) : null;
+
+    internal int AddressVersion { get; private set; }
+
+    internal void ResetAddress()
+    {
+        AddressVersion++;
+        LoadingAddress = false;
+        Address = null;
+        AddressText = Running ? "…" : "—";
+    }
 
     [ObservableProperty, NotifyPropertyChangedFor(nameof(IsGuest))] private bool _isNode;
     [ObservableProperty] private bool _canStart;
@@ -95,17 +107,14 @@ public partial class ResourceRow(string key, string sourceKey, string localId) :
 
     public void Update(ResourceSnapshot s, Thresholds t)
     {
-        if (Agentless != s.Agentless || Running != s.Running || Node != s.Node)
-        {
-            Address = null;
-            AddressText = s.Running ? "…" : "—";
-        }
+        bool resetAddress = Agentless != s.Agentless || Running != s.Running || Node != s.Node;
         Name = s.Name;
         Node = s.Node;
         Running = s.Running;
         Stale = false;
         NeedsLogin = s.NeedsLogin;
         Agentless = s.Agentless;
+        if (resetAddress) ResetAddress();
         if (Agentless || s.GuestIps is not null)
         {
             Address = s.GuestIps ?? s.SuggestedAddress;

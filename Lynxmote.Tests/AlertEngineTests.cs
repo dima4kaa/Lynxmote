@@ -104,6 +104,29 @@ public class AlertEngineTests
     }
 
     [Fact]
+    public void Confirmed_delete_remains_silent_even_if_the_immediate_refresh_failed()
+    {
+        var engine = new AlertEngine(_ => new());
+        engine.Observe([Snap(running: false)], At(0));
+        engine.Forget("qemu/100");
+        Assert.Empty(engine.Observe([], At(10)));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void A_reused_id_never_inherits_a_pending_or_already_fired_alarm(bool fired)
+    {
+        var engine = new AlertEngine(_ => new());
+        engine.Observe([Snap(cpu: 0.95)], At(0));
+        if (fired) Assert.Single(engine.Observe([Snap(cpu: 0.96)], At(1)));
+        engine.Observe([], At(2));
+        var first = engine.Observe([Snap(cpu: 0.91)], At(3));
+        Assert.DoesNotContain(first, e => e.Severity == Severity.Warning);
+        Assert.Equal(Severity.Warning, Assert.Single(engine.Observe([Snap(cpu: 0.92)], At(4))).Severity);
+    }
+
+    [Fact]
     public void Settings_round_trip_and_broken_file_is_kept()
     {
         var path = Path.Combine(Path.GetTempPath(), Guid.NewGuid() + ".json");
